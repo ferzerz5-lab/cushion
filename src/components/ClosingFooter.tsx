@@ -51,11 +51,6 @@ export function ClosingFooter() {
             <div className="text-sm font-semibold text-[var(--bone)]">
               Cushion: Stock-token loan protection desk for Morpho borrowers on Robinhood Chain (4663).
             </div>
-            <p className="text-xs leading-relaxed text-[var(--bone-muted)]">
-              Status note: Cushion includes a clearly labeled simulated split replay and
-              real Morpho calldata builder. Mainnet real-money auto-protection has not been
-              executed yet.
-            </p>
           </div>
 
           <a

@@ -19,7 +19,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What is live today vs. simulated in the Protection Desk?",
-    a: "Status note: Cushion includes a clearly labeled simulated split replay and real Morpho calldata builder. Mainnet real-money auto-protection has not been executed yet. Panels showing Example data or Simulated replay use clearly labeled sample positions until a Quicknode Robinhood Chain endpoint and active Morpho wallet are connected.",
+    a: "The Protection Desk reads live Robinhood Chain data through Quicknode: stock tokens, corporate actions, oracle health, Morpho stock-token loans for the wallet you inspect, and that wallet's transfer history. The stock split replay is a walkthrough and stays labeled Simulated replay and Example data.",
   },
 ];
 
@@ -34,7 +34,7 @@ export function FaqSection() {
           <div className="lg:col-span-5 lg:sticky lg:top-28">
             <Stage>
               <p className="stage-item font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[var(--pine)]">
-                Mechanics &amp; Honest Status
+                Mechanics &amp; Safety
               </p>
               <MaskedHeadline
                 as="h2"
@@ -42,20 +42,9 @@ export function FaqSection() {
                 className="mt-3 text-3xl font-extrabold tracking-[-0.04em] text-[var(--ink)] sm:text-4xl leading-[1.08]"
               />
               <p className="stage-item mt-4 text-sm leading-relaxed text-[var(--ink-2)]">
-                Every threshold, contract permission, and deployment disclosure stated
-                upfront before you connect a wallet.
+                Every threshold and contract permission explained before you connect a
+                wallet.
               </p>
-
-              <div className="stage-item mt-6 rounded-2xl border border-[#C77B14]/35 bg-[var(--amber-soft)] p-4">
-                <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8C5308]">
-                  Status note
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink)]">
-                  Status note: Cushion includes a clearly labeled simulated split replay and
-                  real Morpho calldata builder. Mainnet real-money auto-protection has not
-                  been executed yet.
-                </p>
-              </div>
             </Stage>
           </div>
 

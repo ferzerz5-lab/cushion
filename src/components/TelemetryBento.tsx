@@ -20,7 +20,7 @@ export function TelemetryBento() {
               />
             </div>
             <span className="stage-item rounded-full border border-[#C77B14]/35 bg-[var(--amber-soft)] px-3 py-1 font-mono text-xs font-medium text-[#8C5308]">
-              Example data shown until Quicknode RPC is configured
+              Example data
             </span>
           </div>
         </Stage>

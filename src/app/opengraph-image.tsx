@@ -62,8 +62,9 @@ export default function OpenGraphImage() {
             Know when your stock-backed loan is at risk.
           </div>
           <div style={{ fontSize: "24px", lineHeight: 1.45, color: "#B6BAC4" }}>
-            Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits,
-            paused Chainlink feeds, and weekend price gaps.
+            Cushion watches loans backed by Robinhood Chain stock tokens and warns you
+            early when a stock split, a paused price feed, or a weekend price drop puts
+            them at risk.
           </div>
         </div>
 

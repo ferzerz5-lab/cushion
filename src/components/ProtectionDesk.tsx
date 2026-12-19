@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Info,
   Lock,
   Play,
   Radio,
@@ -775,12 +774,6 @@ export function ProtectionDesk() {
     }
   };
 
-  const isExample =
-    replayMode ||
-    stockData?.mode === "example" ||
-    loansData?.mode === "example" ||
-    transfersData?.mode === "example";
-
   return (
     <div className="desk-shell min-h-screen flex flex-col bg-[var(--obs-0)] text-[var(--bone)]">
       <Header />
@@ -861,25 +854,6 @@ export function ProtectionDesk() {
             <p className="mt-3 font-mono text-xs text-[#F0A93B]">{walletNotice}</p>
           )}
         </section>
-
-        {/* Verbatim Disclosure Banner */}
-        <div className="flex flex-col gap-3 rounded-xl border border-[#F0A93B]/30 bg-[#F0A93B]/10 px-4 py-3 text-xs text-[var(--bone-2)] sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#F0A93B]" />
-            <p className="leading-relaxed">
-              <span className="font-semibold text-[var(--bone)]">Disclosure:</span> Mainnet
-              real-money auto-protection has not been executed yet.{" "}
-              {isExample
-                ? "Panels showing Example data or Simulated replay use clearly labeled sample positions until a Quicknode Robinhood Chain endpoint and active Morpho wallet are connected."
-                : "Connected to live Quicknode Robinhood Chain Mainnet endpoints."}
-            </p>
-          </div>
-          {isExample && (
-            <span className="shrink-0 self-start sm:self-center rounded-full border border-[#F0A93B]/40 bg-[#F0A93B]/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#F0A93B]">
-              Example data / Simulated replay
-            </span>
-          )}
-        </div>
 
         {/* Honest Fetch Error Banner */}
         {fetchError && (
