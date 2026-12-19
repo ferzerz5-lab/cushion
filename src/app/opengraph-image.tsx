@@ -59,7 +59,7 @@ export default function OpenGraphImage() {
               color: "#F4F3EE",
             }}
           >
-            Keep stock-backed loans off the liquidation line.
+            Know when your stock-backed loan is at risk.
           </div>
           <div style={{ fontSize: "24px", lineHeight: 1.45, color: "#B6BAC4" }}>
             Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits,

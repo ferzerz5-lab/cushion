@@ -34,7 +34,7 @@ export default function HomePage() {
             <Stage immediate className="lg:col-span-6">
               <MaskedHeadline
                 as="h1"
-                lines={["Keep stock-backed", "loans off the", "liquidation line."]}
+                lines={["Know when your", "stock-backed loan", "is at risk."]}
                 className="text-[clamp(2.25rem,4.35vw,3.75rem)] font-extrabold tracking-[-0.045em] text-[var(--ink)] leading-[1.03]"
               />
 
@@ -42,10 +42,9 @@ export default function HomePage() {
                 className="stage-item mt-6 max-w-xl text-base leading-relaxed text-[var(--ink-2)] sm:text-lg"
                 style={{ animationDelay: "180ms" }}
               >
-                Cushion watches your Morpho loans backed by Robinhood Chain stock tokens for
-                upcoming stock splits, paused Chainlink price feeds, and weekend price gaps.
-                Get warned early, and let non-custodial rules add backup collateral or repay
-                debt before liquidation.
+                Cushion watches loans backed by Robinhood Chain stock tokens and warns you
+                early when a stock split, a paused price feed, or a weekend price drop puts
+                them at risk.
               </p>
 
               <div
