@@ -9,15 +9,16 @@ Borrowers on Robinhood Chain lock tokenized stocks (such as NVDA or AAPL) on Mor
 Cushion watches those signals in one place:
 - **Loan Safety Panel:** Inspects Morpho Blue borrow positions on Robinhood Chain and displays live LTV, liquidation LTV, and safety buffer.
 - **Stock Event & Oracle Watch:** Tracks upcoming corporate actions, scheduled splits, Chainlink feed freshness, pause status, and US equity market sessions.
-- **Interactive Stock Split Replay:** Replays a simulated 4-for-1 stock split shock and paused-feed gap so anyone can see how auto-protection saves a loan from liquidation.
-- **Auto-Protect Rules & Morpho Authorization:** Configures split, paused-feed, and buffer-threshold triggers and builds real `viem` calldata for Morpho Blue `setAuthorization`, `repay`, and `supplyCollateral`.
+- **Interactive Stock Split Replay:** Replays a simulated 4-for-1 stock split shock and paused-feed gap so anyone can see how Cushion flags a loan at risk and prepares the protection transaction for the borrower to sign. It is a simulation and does not send transactions.
+- **Protection Rules & Morpho Authorization:** Configures split, paused-feed, and buffer-threshold triggers and builds real `viem` calldata for Morpho Blue `setAuthorization`, `repay`, and `supplyCollateral`.
+- **Automatic Protection Monitor:** While the desk is open, re-reads the inspected wallet's live Morpho stock-token loans on a 15 to 60 second interval, checks the buffer, split, and paused-feed rules, and when a rule triggers calculates the repay or add-collateral amount from live market parameters, builds the approve and action calldata, and verifies it with read-only `eth_call`. The after-approval state is simulated with an `eth_call` state override of the Morpho allowance. Available as `GET` or `POST /api/protection/check?address=0x...` with optional `triggerPct`, `restorePct`, `watchSplit`, `watchPausedFeed`, `action` (`repay` or `collateral`). Nothing is broadcast; sending needs the borrower's wallet signature and funds.
 - **Wallet Transfer History:** Lists stock-token and USDG transfers for any Robinhood Chain address.
 
 ## Quicknode Stack
 
 - **Quicknode Stock Token API:** `qn_getStockTokens`, `qn_getCorporateActions`, and `qn_getOracleHealth` via `GET /api/stock-tokens`.
 - **Quicknode Explorer API:** `qn_getAssetTransfers` via `GET /api/transfers?address=0x...`.
-- **Quicknode Streams / Webhooks:** Live event receiver at `POST /api/webhooks/quicknode` with optional shared secret verification.
+- **Quicknode Streams / Webhooks:** Live event receiver at `POST /api/webhooks/quicknode` with optional shared secret verification. For each borrower named in incoming Morpho events it runs the automatic protection check and returns the result.
 
 ## Verified On-Chain Contracts (Robinhood Chain Mainnet, Chain ID 4663)
 

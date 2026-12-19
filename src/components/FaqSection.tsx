@@ -10,6 +10,10 @@ const FAQ_ITEMS = [
     a: "You set a safety buffer trigger (default 12% between current LTV and LLTV), a restore target (default 28%), and whether to Repay Debt or Add Backup Collateral. Cushion checks your live Morpho stock-token loan, computes the exact token amount needed to hit your target buffer, simulates the transaction with eth_call on Robinhood Chain, and prepares real Morpho Blue calldata for you to sign directly from your wallet.",
   },
   {
+    q: "What does Cushion do automatically?",
+    a: "While the Protection Desk is open, the Automatic Protection Monitor re-reads your live Morpho stock-token loans every 15 to 60 seconds through Quicknode. It checks your buffer, split, and paused-feed rules, and when a rule triggers it calculates the repay or collateral amount needed to reach your restore target, builds the real Morpho Blue transactions, and simulates them with read-only eth_call, including the state right after the ERC-20 approval. The same check is available at GET /api/protection/check, and the Quicknode Streams webhook receiver runs it for borrowers named in incoming Morpho events. Sending the prepared transaction needs the borrower's wallet signature, the repay or collateral tokens, and ETH for gas.",
+  },
+  {
     q: "How does Morpho Blue setAuthorization keep my tokens non-custodial?",
     a: "Your stock tokens stay in Morpho Blue (0x9D53d5...), never in a Cushion wallet. You can sign repay() or supplyCollateral() directly yourself with no extra permission. If you run your own keeper or operator wallet, you can optionally grant or revoke its Morpho Blue setAuthorization permission in one on-chain transaction.",
   },
@@ -19,7 +23,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What is live today vs. simulated in the Protection Desk?",
-    a: "The Protection Desk reads live Robinhood Chain data through Quicknode: 215 stock tokens, corporate actions, oracle health, live Morpho stock-token loans across 236 verified markets for any wallet you inspect, real transaction simulation, and wallet transfer history. The stock split replay is a walkthrough and stays labeled Simulated replay and Example data.",
+    a: "The Protection Desk reads live Robinhood Chain data through Quicknode: 215 stock tokens, corporate actions, oracle health, live Morpho stock-token loans across 236 verified markets for any wallet you inspect, automatic rule monitoring, real transaction simulation, and wallet transfer history. The stock split replay is a walkthrough and stays labeled Simulated replay and Example data.",
   },
 ];
 

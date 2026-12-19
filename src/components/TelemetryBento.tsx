@@ -325,7 +325,7 @@ export function TelemetryBento() {
             <p className="mt-4 text-sm leading-relaxed text-[var(--bone-2)]">
               Built as a 100% serverless Next.js app on Vercel Hobby and Quicknode Build
               plan with no paid background server. Streams Morpho Blue and stock-token
-              events straight to webhook alerts alongside corporate action schedules, oracle
+              events to a webhook receiver that decodes them and runs the protection check for the borrowers involved, alongside corporate action schedules, oracle
               pause checks, and borrower transfer history.
             </p>
 

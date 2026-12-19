@@ -9,7 +9,7 @@ import {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const address = searchParams.get("address")?.trim() || "";
-  const forceExample = searchParams.get("mode") === "example";
+  const forceExample = ["example", "replay"].includes(searchParams.get("mode") ?? "");
 
   if (forceExample) {
     return NextResponse.json({

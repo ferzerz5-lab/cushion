@@ -51,7 +51,7 @@ const STAGES: StoryStage[] = [
     num: "03",
     label: "Trigger breached · 4.6%",
     headline: "The feed unpauses into a weekend gap and LTV spikes.",
-    body: "US equity markets reopen lower after the split and weekend close. LTV jumps to 81.4%, pushing the safety buffer to 4.6%, well below the borrower's 12.0% auto-protect trigger.",
+    body: "US equity markets reopen lower after the split and weekend close. LTV jumps to 81.4%, pushing the safety buffer to 4.6%, well below the borrower's 12.0% protection trigger.",
     bufferPct: 4.6,
     ltvPct: 81.4,
     lltvPct: 86.0,
@@ -63,9 +63,9 @@ const STAGES: StoryStage[] = [
   },
   {
     num: "04",
-    label: "Auto-protect vs. Liquidation",
+    label: "Protected vs. Liquidation (simulated)",
     headline: "Repay $2,556 USDG to restore 27.8%, or lose collateral at 88.1%.",
-    body: "With authorized Morpho repay() armed, Cushion reduces debt to $6,412 USDG and pulls LTV back to 58.2% (27.8% buffer). With auto-protect off, post-open slippage pushes LTV to 88.1% past the 86.0% LLTV.",
+    body: "In this simulation, Cushion flags the breach and prepares a Morpho repay() of $2,556 USDG for the borrower to sign, which would bring debt to $6,412 USDG and LTV back to 58.2% (27.8% buffer). If no protection is signed, post-open slippage pushes LTV to 88.1% past the 86.0% LLTV.",
     bufferPct: 27.8,
     ltvPct: 58.2,
     lltvPct: 86.0,
@@ -285,7 +285,7 @@ export function PinnedSplitStory() {
                 <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[var(--obs-line)] pt-5">
                   <div className="rounded-xl border border-[#2CC49B]/35 bg-[#2CC49B]/10 p-3.5">
                     <div className="font-mono text-[10px] uppercase tracking-wider text-[#2CC49B]">
-                      Auto-protect ON
+                      With protection
                     </div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--bone)]">
                       27.8% buffer
@@ -296,7 +296,7 @@ export function PinnedSplitStory() {
                   </div>
                   <div className="rounded-xl border border-[#F25F57]/35 bg-[#F25F57]/10 p-3.5">
                     <div className="font-mono text-[10px] uppercase tracking-wider text-[#F25F57]">
-                      Auto-protect OFF
+                      Without protection
                     </div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--bone)]">
                       88.1% LTV · Liquidated

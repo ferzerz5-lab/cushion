@@ -11,7 +11,7 @@ import {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const forceExample = searchParams.get("mode") === "example";
+  const forceExample = ["example", "replay"].includes(searchParams.get("mode") ?? "");
 
   if (forceExample || !process.env.QN_ROBINHOOD_RPC_URL) {
     return NextResponse.json({

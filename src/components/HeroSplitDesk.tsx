@@ -48,7 +48,7 @@ const BASE_STEPS: ReplayStep[] = [
     id: 2,
     tag: "03 · Trigger Breached",
     title: "Feed unpauses into post-split gap; buffer drops to 4.6%",
-    detail: "LTV spikes to 81.4%, crossing below the 12.0% auto-protect threshold.",
+    detail: "LTV spikes to 81.4%, crossing below the 12.0% protection trigger.",
     ltvPct: 81.4,
     lltvPct: 86.0,
     bufferPct: 4.6,
@@ -61,9 +61,9 @@ const BASE_STEPS: ReplayStep[] = [
 
 const RESCUED_STEP: ReplayStep = {
   id: 3,
-  tag: "04 · Auto-Protect Executes",
-  title: "Repays $2,556 USDG via Morpho Blue, loan saved",
-  detail: "LTV falls from 81.4% to 58.2%; safety buffer restored to 27.8%.",
+  tag: "04 · Simulated Protection",
+  title: "Simulated: borrower signs a $2,556 USDG Morpho repay, loan saved",
+  detail: "In this simulation, repaying $2,556 USDG drops LTV from 81.4% to 58.2% and restores the buffer to 27.8%.",
   ltvPct: 58.2,
   lltvPct: 86.0,
   bufferPct: 27.8,
@@ -76,7 +76,7 @@ const RESCUED_STEP: ReplayStep = {
 const LIQUIDATED_STEP: ReplayStep = {
   id: 3,
   tag: "04 · Liquidated",
-  title: "Without auto-protect, LTV crosses 86.0% LLTV",
+  title: "Without protection, LTV crosses 86.0% LLTV",
   detail: "Post-open slippage pushes LTV to 88.1%, triggering forced collateral sale.",
   ltvPct: 88.1,
   lltvPct: 86.0,
@@ -208,7 +208,7 @@ export function HeroSplitDesk() {
             ) : (
               <ShieldOff className="h-3.5 w-3.5" />
             )}
-            <span>Auto-protect: {autoProtect ? "ON" : "OFF"}</span>
+            <span>Protection step: {autoProtect ? "ON" : "OFF"}</span>
           </button>
 
           <button

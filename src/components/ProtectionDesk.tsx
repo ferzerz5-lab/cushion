@@ -232,10 +232,10 @@ const REPLAY_ON_STEPS: ReplayStep[] = [
   },
   {
     step: 3,
-    label: "4. Auto-Protect Executes",
-    headline: "Cushion repays $2,556 USDG via Morpho Blue, loan saved",
+    label: "4. Simulated Protection",
+    headline: "Simulated: borrower signs a $2,556 USDG Morpho repay, loan saved",
     detail:
-      "Rule matched (safety buffer < 12%). Cushion executes authorized Morpho repay() on behalf of borrower. LTV falls from 81.4% to 58.2% and safety buffer recovers to 27.8%.",
+      "Rule matched (safety buffer < 12%). Cushion prepares the Morpho repay() for the borrower to sign. In this simulation LTV falls from 81.4% to 58.2% and the safety buffer recovers to 27.8%.",
     ltvPct: 58.2,
     lltvPct: 86.0,
     bufferPct: 27.8,
@@ -251,9 +251,9 @@ const REPLAY_ON_STEPS: ReplayStep[] = [
 const REPLAY_OFF_FINAL: ReplayStep = {
   step: 3,
   label: "4. Liquidated",
-  headline: "Without auto-protect, LTV crosses 86.0% and loan is liquidated",
+  headline: "Without protection, LTV crosses 86.0% and loan is liquidated",
   detail:
-    "Auto-protect was switched off. Continued post-open slippage pushes LTV to 88.1%, past the 86.0% liquidation threshold, triggering forced collateral sale.",
+    "The protection step was switched off. Continued post-open slippage pushes LTV to 88.1%, past the 86.0% liquidation threshold, triggering forced collateral sale.",
   ltvPct: 88.1,
   lltvPct: 86.0,
   bufferPct: 0.0,
@@ -323,6 +323,35 @@ type LoansResponse = {
   loans: LoanItem[];
 };
 
+type MonitorLoan = {
+  marketId: string;
+  collateralSymbol: string;
+  loanSymbol: string;
+  ltvPct: number | null;
+  lltvPct: number;
+  safetyBufferPct: number | null;
+  status: "triggered" | "healthy";
+  reasons: string[];
+  prepared: {
+    action: "repay" | "supplyCollateral";
+    targetLtvPct: number;
+    amountRaw: string;
+    amountFormatted: string;
+    tokenSymbol: string;
+  } | null;
+  simulation: SimulationResult | null;
+  simulationError: string | null;
+};
+
+type MonitorResponse = {
+  ok: boolean;
+  error?: string;
+  checkedAt: string;
+  loansChecked: number;
+  triggeredCount: number;
+  loans: MonitorLoan[];
+};
+
 type SimulationResult = {
   action: "repay" | "supplyCollateral";
   marketId: string;
@@ -339,6 +368,10 @@ type SimulationResult = {
   ethCallReason: string | null;
   approveCalldata: string;
   actionCalldata: string;
+  approveCallStatus?: "would_succeed" | "reverted" | "not_needed";
+  afterApprovalStatus?: "would_succeed" | "reverted" | "unavailable";
+  afterApprovalReason?: string | null;
+  overall?: "ready_to_sign" | "approve_first_then_sign" | "insufficient_balance" | "would_revert";
 };
 
 const ERC20_APPROVE_ABI = parseAbi([
@@ -451,7 +484,7 @@ function DeskReplayPanel({ autoStart }: { autoStart: boolean }) {
             Stock Split Shock Replay
           </h1>
           <p className="mt-1 text-sm text-[var(--bone-2)]">
-            Watch how Cushion detects a scheduled split and paused feed, then steps in before liquidation.
+            A simulation of how Cushion detects a scheduled split and paused feed, flags the loan, and prepares the protection transaction for the borrower to sign before liquidation.
           </p>
         </div>
 
@@ -469,7 +502,7 @@ function DeskReplayPanel({ autoStart }: { autoStart: boolean }) {
             }`}
           >
             {autoProtect ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldOff className="h-3.5 w-3.5" />}
-            <span>Auto-protect: {autoProtect ? "ON" : "OFF"}</span>
+            <span>Protection step: {autoProtect ? "ON" : "OFF"}</span>
           </button>
 
           <button
@@ -643,6 +676,21 @@ function DeskReplayPanel({ autoStart }: { autoStart: boolean }) {
   );
 }
 
+function overallLabel(sim: SimulationResult): string {
+  switch (sim.overall) {
+    case "ready_to_sign":
+      return "Ready to sign, simulation succeeds";
+    case "approve_first_then_sign":
+      return "Approve first (step 1), then the action succeeds";
+    case "insufficient_balance":
+      return "Wallet lacks the " + sim.tokenSymbol + " needed";
+    case "would_revert":
+      return "Would revert" + (sim.afterApprovalReason || sim.ethCallReason ? ": " + (sim.afterApprovalReason || sim.ethCallReason) : "");
+    default:
+      return sim.ethCallStatus === "would_succeed" ? "Would succeed" : "Reverted";
+  }
+}
+
 export function ProtectionDesk() {
   const searchParams = useSearchParams();
   const initialReplay = searchParams.get("mode") === "replay";
@@ -677,6 +725,60 @@ export function ProtectionDesk() {
   const [operatorInput, setOperatorInput] = useState<string>("");
   const [authEnable, setAuthEnable] = useState<boolean>(true);
   const [txNotice, setTxNotice] = useState<string | null>(null);
+
+  // Automatic monitoring: while the desk is open it re-reads the live loans on an
+  // interval, re-checks the rules, and prepares and simulates the protection action.
+  const [monitorOn, setMonitorOn] = useState(true);
+  const [monitorIntervalSec, setMonitorIntervalSec] = useState(30);
+  const [monitorData, setMonitorData] = useState<MonitorResponse | null>(null);
+  const [monitorError, setMonitorError] = useState<string | null>(null);
+  const [monitorRunning, setMonitorRunning] = useState(false);
+  const [monitorChecks, setMonitorChecks] = useState(0);
+  const monitorAddress =
+    !replayMode && inspectedAddress && isAddress(inspectedAddress) ? inspectedAddress : "";
+
+  const runMonitorCheck = useCallback(async () => {
+    if (!monitorAddress) return;
+    setMonitorRunning(true);
+    try {
+      const res = await fetch("/api/protection/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address: monitorAddress,
+          triggerPct,
+          restorePct,
+          watchSplit,
+          watchPausedFeed,
+          action: actionMode,
+        }),
+      });
+      const json = (await res.json()) as MonitorResponse;
+      if (!res.ok || !json.ok) throw new Error(json.error || "Automatic check failed.");
+      setMonitorData(json);
+      setMonitorError(null);
+      setMonitorChecks((n) => n + 1);
+    } catch (err) {
+      setMonitorError(err instanceof Error ? err.message : "Automatic check failed.");
+    } finally {
+      setMonitorRunning(false);
+    }
+  }, [monitorAddress, triggerPct, restorePct, watchSplit, watchPausedFeed, actionMode]);
+
+  useEffect(() => {
+    setMonitorData(null);
+    setMonitorError(null);
+    setMonitorChecks(0);
+  }, [monitorAddress]);
+
+  useEffect(() => {
+    if (!monitorOn || !monitorAddress) return;
+    runMonitorCheck();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") runMonitorCheck();
+    }, monitorIntervalSec * 1000);
+    return () => window.clearInterval(id);
+  }, [monitorOn, monitorAddress, monitorIntervalSec, runMonitorCheck]);
 
   const fetchDesk = useCallback(async (addr: string, exampleOnly: boolean) => {
     setLoading(true);
@@ -1413,6 +1515,140 @@ export function ProtectionDesk() {
           </section>
         </div>
 
+        {monitorAddress && (
+          <section className="rounded-2xl border border-[var(--obs-line)] bg-[var(--obs-1)] p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--pine-lit)]">
+                  <Activity className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-[var(--bone)]">Automatic Protection Monitor</h2>
+                  <p className="mt-0.5 text-xs text-[var(--bone-2)]">
+                    Re-reads these live Morpho loans every {monitorIntervalSec}s while this page is open, checks your rules, and prepares and simulates the protection transaction when a rule triggers.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Check interval"
+                  value={monitorIntervalSec}
+                  onChange={(e) => setMonitorIntervalSec(Number(e.target.value))}
+                  className="rounded-full border border-[var(--obs-line)] bg-[var(--obs-0)] px-3 py-1 font-mono text-[11px] text-[var(--bone)]"
+                >
+                  <option value={15}>Every 15s</option>
+                  <option value={30}>Every 30s</option>
+                  <option value={60}>Every 60s</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setMonitorOn((v) => !v)}
+                  className={monitorOn
+                      ? "rounded-full border px-3 py-1 font-mono text-[11px] font-medium border-[#2CC49B]/35 bg-[#2CC49B]/12 text-[#2CC49B]"
+                      : "rounded-full border px-3 py-1 font-mono text-[11px] font-medium border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--bone-2)]"
+                  }
+                >
+                  Monitoring: {monitorOn ? "ON" : "PAUSED"}
+                </button>
+                <button
+                  type="button"
+                  onClick={runMonitorCheck}
+                  disabled={monitorRunning}
+                  className="rounded-full border border-[var(--obs-line)] bg-[var(--obs-2)] px-3 py-1 font-mono text-[11px] text-[var(--bone)] disabled:opacity-50"
+                >
+                  {monitorRunning ? "Checking..." : "Check now"}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-[var(--bone-muted)]">
+              <span>
+                Last check:{" "}
+                {monitorData ? new Date(monitorData.checkedAt).toLocaleTimeString() : monitorRunning ? "running" : "none yet"}
+              </span>
+              <span>Checks this session: {monitorChecks}</span>
+              {monitorData && <span>Loans watched: {monitorData.loansChecked}</span>}
+            </div>
+
+            {monitorError && <p className="mt-3 font-mono text-xs text-[#F0A93B] break-all">{monitorError}</p>}
+
+            {monitorData && (
+              <>
+                <div
+                  className={monitorData.triggeredCount > 0
+                      ? "mt-4 rounded-xl border p-3 text-xs font-semibold border-[#F0A93B]/45 bg-[#F0A93B]/10 text-[#F0A93B]"
+                      : "mt-4 rounded-xl border p-3 text-xs font-semibold border-[#2CC49B]/35 bg-[#2CC49B]/10 text-[#2CC49B]"
+                  }
+                >
+                  {monitorData.loansChecked === 0
+                    ? "No open Morpho stock-token loans found for this address."
+                    : monitorData.triggeredCount > 0
+                      ? "ALERT: " + monitorData.triggeredCount + " of " + monitorData.loansChecked + " loans triggered your rules. Protection actions are prepared below."
+                      : "All " + monitorData.loansChecked + " watched loans are healthy under your rules."}
+                </div>
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  {monitorData.loans.map((l) => (
+                    <div key={l.marketId} className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[var(--bone)]">
+                          {l.collateralSymbol} / {l.loanSymbol}
+                        </span>
+                        <span
+                          className={l.status === "triggered" ? "font-mono text-[10px] font-semibold text-[#F0A93B]" : "font-mono text-[10px] font-semibold text-[#2CC49B]"}
+                        >
+                          {l.status === "triggered" ? "TRIGGERED" : "HEALTHY"}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--bone-2)]">
+                        LTV {l.ltvPct !== null ? l.ltvPct.toFixed(1) + "%" : "Unavailable"} | LLTV {l.lltvPct.toFixed(0)}% | Buffer{" "}
+                        {l.safetyBufferPct !== null ? l.safetyBufferPct.toFixed(1) + "%" : "Unavailable"}
+                      </div>
+                      {l.reasons.map((r) => (
+                        <div key={r} className="mt-1 text-[11px] text-[#F0A93B]">
+                          {r}
+                        </div>
+                      ))}
+                      {l.prepared && (
+                        <div className="mt-2 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2 text-[11px] text-[var(--bone-2)]">
+                          <div>
+                            Prepared: {l.prepared.action === "repay" ? "Repay" : "Add collateral"}{" "}
+                            <span className="font-mono font-semibold text-[var(--bone)]">
+                              {Number(l.prepared.amountFormatted).toLocaleString(undefined, { maximumFractionDigits: 6 })}{" "}
+                              {l.prepared.tokenSymbol}
+                            </span>{" "}
+                            to restore a {restorePct}% buffer
+                          </div>
+                          {l.simulation && (
+                            <div className="mt-1 font-mono text-[10px]">
+                              Simulation: <span className="font-semibold">{overallLabel(l.simulation)}</span>
+                            </div>
+                          )}
+                          {l.simulationError && <div className="mt-1 break-all text-[#F0A93B]">{l.simulationError}</div>}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLoanId(
+                                realLoans.find((rl) => rl.marketId.toLowerCase() === l.marketId.toLowerCase())?.id ?? selectedLoanId
+                              );
+                              setCustomAmountInput("");
+                            }}
+                            className="mt-2 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-2)] px-2.5 py-1 font-mono text-[10px] text-[var(--bone)]"
+                          >
+                            Review and sign below
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-[11px] text-[var(--bone-muted)]">
+                  Monitoring, rule checks, sizing and simulation run automatically. Sending the prepared transaction needs your wallet signature, and the repay or collateral tokens plus ETH for gas.
+                </p>
+              </>
+            )}
+          </section>
+        )}
+
         {/* Protection Rules, Real Morpho Transaction Builder & Optional Operator Authorization */}
         <section className="rounded-2xl border border-[var(--obs-line)] bg-[var(--obs-1)] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1725,6 +1961,42 @@ export function ProtectionDesk() {
                   )}
                   {simResult && (
                     <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-3 font-mono text-[11px] space-y-1">
+                      {simResult.overall && (
+                        <div
+                          className={
+                            "rounded-md border px-2.5 py-2 font-sans text-xs font-semibold " +
+                            (simResult.overall === "ready_to_sign"
+                              ? "border-[#2CC49B]/40 bg-[#2CC49B]/10 text-[#2CC49B]"
+                              : "border-[#F0A93B]/40 bg-[#F0A93B]/10 text-[#F0A93B]")
+                          }
+                        >
+                          {simResult.overall === "ready_to_sign" && "Ready: step 2 would succeed now. Sign the action."}
+                          {simResult.overall === "approve_first_then_sign" &&
+                            "Step 1 first: sign Approve. The simulation shows the action would succeed right after the approval."}
+                          {simResult.overall === "insufficient_balance" &&
+                            "The signing wallet does not hold enough " + simResult.tokenSymbol + " for this amount."}
+                          {simResult.overall === "would_revert" &&
+                            "The action would revert even after approval. See the reason below."}
+                        </div>
+                      )}
+                      {simResult.needsApproval && simResult.afterApprovalStatus && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[var(--bone-muted)]">After approval (read-only state override):</span>
+                          <span
+                            className={
+                              simResult.afterApprovalStatus === "would_succeed"
+                                ? "text-[#2CC49B] font-semibold"
+                                : "text-[#F0A93B] font-semibold"
+                            }
+                          >
+                            {simResult.afterApprovalStatus === "would_succeed"
+                              ? "WOULD SUCCEED"
+                              : simResult.afterApprovalStatus === "reverted"
+                                ? "REVERTED"
+                                : "UNAVAILABLE"}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between">
                         <span className="text-[var(--bone-muted)]">eth_call simulation:</span>
                         <span

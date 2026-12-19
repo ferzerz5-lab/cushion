@@ -128,9 +128,64 @@ export async function POST(request: Request) {
     recentEvents.length = MAX_RECENT;
   }
 
+  // Event-driven automatic check: for each borrower touched by a Morpho event,
+  // re-read their live loans, apply the default rules, and prepare and simulate
+  // any protection action. Read-only; nothing is broadcast.
+  const borrowers = Array.from(
+    new Set(
+      decodedMorphoEvents
+        .filter((e) => e.borrower && e.eventName !== "CreateMarket")
+        .map((e) => (e.borrower as string).toLowerCase())
+    )
+  ).slice(0, 3);
+  const origin = new URL(request.url).origin;
+  const protectionChecks = await Promise.all(
+    borrowers.map(async (borrower) => {
+      try {
+        const res = await fetch(origin + "/api/protection/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address: borrower }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          loansChecked?: number;
+          triggeredCount?: number;
+          loans?: Array<{
+            marketId: string;
+            collateralSymbol: string;
+            status: string;
+            reasons: string[];
+            prepared: unknown;
+            simulation: { overall?: string } | null;
+          }>;
+        };
+        if (!res.ok || !json.ok) return { borrower, ok: false };
+        return {
+          borrower,
+          ok: true,
+          loansChecked: json.loansChecked ?? 0,
+          triggeredCount: json.triggeredCount ?? 0,
+          triggered: (json.loans ?? [])
+            .filter((l) => l.status === "triggered")
+            .map((l) => ({
+              marketId: l.marketId,
+              collateralSymbol: l.collateralSymbol,
+              reasons: l.reasons,
+              prepared: l.prepared,
+              simulationOverall: l.simulation?.overall ?? null,
+            })),
+        };
+      } catch {
+        return { borrower, ok: false };
+      }
+    })
+  );
+
   return NextResponse.json({
     ok: true,
     source: "quicknode-streams-webhook",
     summary,
+    protectionChecks,
   });
 }

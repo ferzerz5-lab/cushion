@@ -79,10 +79,10 @@ const STAGES_PROTECTED: ReplayStage[] = [
   },
   {
     step: 3,
-    label: "4. Auto-Protect Executes",
-    headline: "Cushion repays $2,556 USDG via Morpho Blue, loan saved",
+    label: "4. Simulated Protection",
+    headline: "Simulated: borrower signs a $2,556 USDG Morpho repay, loan saved",
     detail:
-      "Rule matched (safety buffer < 12%). Cushion executes authorized Morpho repay() on behalf of borrower. LTV falls from 81.4% to 58.2% and safety buffer recovers to 27.8%.",
+      "Rule matched (safety buffer < 12%). Cushion prepares the Morpho repay() for the borrower to sign. In this simulation LTV falls from 81.4% to 58.2% and the safety buffer recovers to 27.8%.",
     ltvPct: 58.2,
     lltvPct: 86.0,
     bufferPct: 27.8,
@@ -98,9 +98,9 @@ const STAGES_PROTECTED: ReplayStage[] = [
 const STAGE_UNPROTECTED_FINAL: ReplayStage = {
   step: 3,
   label: "4. Liquidated",
-  headline: "Without auto-protect, LTV crosses 86.0% and loan is liquidated",
+  headline: "Without protection, LTV crosses 86.0% and loan is liquidated",
   detail:
-    "Auto-protect was switched off. Continued post-open slippage pushes LTV to 88.1%, past the 86.0% liquidation threshold, triggering forced collateral sale.",
+    "The protection step was switched off. Continued post-open slippage pushes LTV to 88.1%, past the 86.0% liquidation threshold, triggering forced collateral sale.",
   ltvPct: 88.1,
   lltvPct: 86.0,
   bufferPct: 0.0,
@@ -199,7 +199,7 @@ export function SplitReplayCard({ autoStart = false }: SplitReplayCardProps) {
             Stock Split Shock Replay
           </h2>
           <p className="mt-0.5 text-sm text-slate-400">
-            Watch how Cushion detects a scheduled split and paused feed, then steps in before liquidation.
+            A simulation of how Cushion detects a scheduled split and paused feed, flags the loan, and prepares the protection transaction for the borrower to sign before liquidation.
           </p>
         </div>
 
@@ -221,7 +221,7 @@ export function SplitReplayCard({ autoStart = false }: SplitReplayCardProps) {
             ) : (
               <ShieldAlert className="h-3.5 w-3.5" />
             )}
-            Auto-protect: {autoProtectEnabled ? "ON" : "OFF"}
+            Protection step: {autoProtectEnabled ? "ON" : "OFF"}
           </button>
 
           <button
@@ -284,7 +284,7 @@ export function SplitReplayCard({ autoStart = false }: SplitReplayCardProps) {
           <div className="mt-4">
             <div className="flex justify-between text-[11px] font-medium text-slate-400 mb-1.5">
               <span>Danger (0%)</span>
-              <span>Auto-protect trigger (12%)</span>
+              <span>Protection trigger (12%)</span>
               <span>Healthy (30%+)</span>
             </div>
             <div className="relative h-3.5 w-full overflow-hidden rounded-full bg-slate-800">
@@ -292,7 +292,7 @@ export function SplitReplayCard({ autoStart = false }: SplitReplayCardProps) {
               <div
                 className="absolute top-0 bottom-0 z-10 w-0.5 bg-amber-300/80"
                 style={{ left: `${(12 / 45) * 100}%` }}
-                title="12% auto-protect trigger"
+                title="12% protection trigger"
               />
               <div
                 className={`h-full rounded-full ${barColor} transition-all duration-700 ease-out`}
