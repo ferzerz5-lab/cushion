@@ -104,13 +104,21 @@ export interface MorphoLoanPosition {
   collateralSymbol: string;
   collateralName: string;
   collateralShares: string;
-  collateralUsd: number;
+  /** USD value of the collateral at the Morpho market oracle price. Null when it cannot be computed. */
+  collateralUsd: number | null;
   loanSymbol: string;
-  borrowedUsd: number;
-  ltvPct: number;
+  /** Borrowed amount in loan-token units (for example USDG or WETH). */
+  borrowedAmount?: number;
+  /** USD value of the debt. Only set when the loan token is USDG. Null when it cannot be computed. */
+  borrowedUsd: number | null;
+  /** Current loan-to-value from on-chain debt and the Morpho market oracle. Null when unavailable. */
+  ltvPct: number | null;
   lltvPct: number;
-  safetyBufferPct: number;
-  riskLevel: "safe" | "watch" | "danger";
+  /** Liquidation LTV minus current LTV, floored at 0. Null when LTV is unavailable. */
+  safetyBufferPct: number | null;
+  riskLevel: "safe" | "watch" | "danger" | "unknown";
+  collateralToken?: string;
+  loanToken?: string;
   oracleStatus: string;
   upcomingSplit: string | null;
   isExample: boolean;

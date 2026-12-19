@@ -296,10 +296,11 @@ type LoansResponse = {
     collateralName: string;
     collateralShares: string;
     loanSymbol: string;
-    borrowedUsd: number;
-    ltvPct: number;
+    borrowedUsd: number | null;
+    borrowedAmount?: number;
+    ltvPct: number | null;
     lltvPct: number;
-    safetyBufferPct: number;
+    safetyBufferPct: number | null;
     oracleStatus: string;
     upcomingSplit: string | null;
     isExample?: boolean;
@@ -929,13 +930,17 @@ export function ProtectionDesk() {
                 </div>
               ) : (
                 (loansData?.loans ?? []).map((loan) => {
+                  const buffer = loan.safetyBufferPct;
                   const barColor =
-                    loan.safetyBufferPct < triggerPct
-                      ? "bg-[#F25F57]"
-                      : loan.safetyBufferPct < triggerPct + 12 || loan.oracleStatus === "PAUSED"
-                        ? "bg-[#F0A93B]"
-                        : "bg-[#2CC49B]";
-                  const ltvWidth = Math.min(100, Math.max(8, loan.ltvPct));
+                    buffer === null
+                      ? "bg-[var(--bone-muted)]"
+                      : buffer < triggerPct
+                        ? "bg-[#F25F57]"
+                        : buffer < triggerPct + 12 || loan.oracleStatus === "PAUSED"
+                          ? "bg-[#F0A93B]"
+                          : "bg-[#2CC49B]";
+                  const ltvWidth =
+                    loan.ltvPct === null ? 0 : Math.min(100, Math.max(loan.ltvPct > 0 ? 2 : 0, loan.ltvPct));
                   const triggerLtv = Math.max(10, loan.lltvPct - triggerPct);
                   return (
                     <div
@@ -967,7 +972,7 @@ export function ProtectionDesk() {
                             ) : (
                               <CheckCircle2 className="h-3 w-3" />
                             )}
-                            Feed {loan.oracleStatus}
+                            {loan.oracleStatus === "UNKNOWN" ? "Feed status unavailable" : `Feed ${loan.oracleStatus}`}
                           </span>
                         </div>
                       </div>
@@ -982,13 +987,19 @@ export function ProtectionDesk() {
                         <div>
                           <div className="text-[var(--bone-muted)]">Borrowed</div>
                           <div className="mt-0.5 font-mono font-semibold tabular-nums text-[var(--bone)]">
-                            ${loan.borrowedUsd.toLocaleString()} {loan.loanSymbol}
+                            {loan.borrowedUsd !== null
+                              ? `$${loan.borrowedUsd.toLocaleString()}`
+                              : loan.borrowedAmount !== undefined
+                                ? loan.borrowedAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })
+                                : "Unavailable"}{" "}
+                            {loan.loanSymbol}
                           </div>
                         </div>
                         <div>
                           <div className="text-[var(--bone-muted)]">LTV / LLTV</div>
                           <div className="mt-0.5 font-mono font-semibold tabular-nums text-[var(--bone)]">
-                            {loan.ltvPct.toFixed(1)}% / {loan.lltvPct.toFixed(1)}%
+                            {loan.ltvPct === null ? "Unavailable" : `${loan.ltvPct.toFixed(1)}%`} /{" "}
+                            {loan.lltvPct.toFixed(1)}%
                           </div>
                         </div>
                       </div>
@@ -999,7 +1010,9 @@ export function ProtectionDesk() {
                             Safety buffer before liquidation
                           </span>
                           <span className="font-mono font-semibold tabular-nums text-[var(--bone)]">
-                            {loan.safetyBufferPct.toFixed(1)}%
+                            {loan.safetyBufferPct === null
+                              ? "Unavailable"
+                              : `${loan.safetyBufferPct.toFixed(1)}%`}
                           </span>
                         </div>
                         <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--obs-2)]">
