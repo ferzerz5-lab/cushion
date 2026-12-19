@@ -37,9 +37,9 @@ Copy `.env.example` to `.env.local` (or configure in Vercel project settings):
 
 When `QN_ROBINHOOD_RPC_URL` is not set, API routes fall back cleanly to clearly labeled `Example data`.
 
-## Honest Disclosure
+## Labels
 
-Mainnet real-money auto-protection has not been executed yet. All simulated split replay states and fallback positions are explicitly labeled `Simulated replay` or `Example data`.
+All simulated split replay states and fallback positions are explicitly labeled `Simulated replay` or `Example data`.
 
 ## Local Development
 

@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     template: "%s | Cushion",
   },
   description:
-    "Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits, paused price feeds, and weekend price gaps. Powered by Quicknode.",
+    "Cushion watches loans backed by Robinhood Chain stock tokens and warns you early when a stock split, a paused price feed, or a weekend price drop puts them at risk. Powered by Quicknode.",
   manifest: "/site.webmanifest",
   icons: {
     icon: [
@@ -38,13 +38,13 @@ export const metadata: Metadata = {
     siteName: "Cushion",
     title: "Cushion | Stock-Token Loan Protection Desk on Robinhood Chain",
     description:
-      "Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits, paused price feeds, and weekend price gaps. Powered by Quicknode.",
+      "Cushion watches loans backed by Robinhood Chain stock tokens and warns you early when a stock split, a paused price feed, or a weekend price drop puts them at risk. Powered by Quicknode.",
   },
   twitter: {
     card: "summary_large_image",
     title: "Cushion | Stock-Token Loan Protection Desk on Robinhood Chain",
     description:
-      "Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits, paused price feeds, and weekend price gaps. Powered by Quicknode.",
+      "Cushion watches loans backed by Robinhood Chain stock tokens and warns you early when a stock split, a paused price feed, or a weekend price drop puts them at risk. Powered by Quicknode.",
   },
 };
 
