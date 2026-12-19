@@ -691,6 +691,8 @@ function overallLabel(sim: SimulationResult): string {
   }
 }
 
+import { ProtectionSigningFlow } from "./ProtectionSigningFlow";
+
 export function ProtectionDesk() {
   const searchParams = useSearchParams();
   const initialReplay = searchParams.get("mode") === "replay";
@@ -1919,38 +1921,6 @@ export function ProtectionDesk() {
                       <span>{simLoading ? "Simulating..." : "Simulate (eth_call)"}</span>
                     </button>
 
-                    {computedAction.approveCalldata && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendTx(
-                            computedAction.activeToken,
-                            computedAction.approveCalldata!,
-                            `ERC-20 approve(${computedAction.activeSymbol})`
-                          )
-                        }
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F0A93B]/40 bg-[#F0A93B]/12 px-3 py-2.5 text-xs font-semibold text-[#F0A93B] hover:bg-[#F0A93B]/20 transition-colors"
-                      >
-                        <span>1. Approve {computedAction.activeSymbol}</span>
-                      </button>
-                    )}
-
-                    {computedAction.actionCalldata && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendTx(
-                            MORPHO_ADDRESS,
-                            computedAction.actionCalldata!,
-                            actionMode === "repay" ? "Morpho repay()" : "Morpho supplyCollateral()"
-                          )
-                        }
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--pine-lit)] px-3 py-2.5 text-xs font-semibold text-[var(--obs-0)] hover:bg-[#3ad8ac] transition-colors"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>2. Sign {actionMode === "repay" ? "Repay" : "Supply"}</span>
-                      </button>
-                    )}
                   </div>
 
                   {/* Live eth_call simulation result */}
@@ -2035,7 +2005,27 @@ export function ProtectionDesk() {
                 </div>
               )}
 
-              {txNotice && (
+              {selectedLoan && computedAction && computedAction.amountRaw > 0n && inspectedAddress && isAddress(inspectedAddress) && (
+                <div className="lg:col-span-12">
+                    <ProtectionSigningFlow
+                      marketId={selectedLoan.marketId}
+                      borrower={inspectedAddress}
+                      connectedWallet={connectedWallet}
+                      onConnect={handleConnectWallet}
+                      loanLabel={selectedLoan.collateralSymbol + " / " + selectedLoan.loanSymbol}
+                      action={actionMode === "repay" ? "repay" : "supplyCollateral"}
+                      amountRaw={computedAction.amountRaw}
+                      amountFormatted={computedAction.amountFormatted}
+                      tokenSymbol={computedAction.activeSymbol}
+                      tokenAddress={computedAction.activeToken}
+                      approveCalldata={computedAction.approveCalldata}
+                      actionCalldata={computedAction.actionCalldata}
+                      explorerUrl={EXPLORER_URL}
+                    />
+                </div>
+              )}
+
+                  {txNotice && (
                 <p className="font-mono text-xs text-[#F0A93B] break-all">{txNotice}</p>
               )}
             </div>
