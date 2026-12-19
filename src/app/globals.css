@@ -1,22 +1,252 @@
 @import "tailwindcss";
 
-:root {
-  --bg-base: #090c10;
-  --bg-surface: #11161d;
-  --bg-elevated: #171e28;
-  --border-subtle: #222b38;
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
+@theme inline {
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+
+  --color-obs-0: var(--obs-0);
+  --color-obs-1: var(--obs-1);
+  --color-obs-2: var(--obs-2);
+  --color-obs-line: var(--obs-line);
+  --color-bone: var(--bone);
+  --color-bone-2: var(--bone-2);
+  --color-bone-muted: var(--bone-muted);
+
+  --color-pine: var(--pine);
+  --color-pine-lit: var(--pine-lit);
+  --color-pine-soft: var(--pine-soft);
+
+  --color-amber: var(--amber);
+  --color-amber-lit: var(--amber-lit);
+  --color-amber-soft: var(--amber-soft);
+
+  --color-crimson: var(--crimson);
+  --color-crimson-lit: var(--crimson-lit);
+  --color-crimson-soft: var(--crimson-soft);
 }
 
-html,
-body {
-  background-color: var(--bg-base);
-  color: var(--text-primary);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  -webkit-font-smoothing: antialiased;
+@layer base {
+  :root {
+    /* Clearing Desk — Light Canvas */
+    --canvas: #F7F6F2;
+    --surface: #FFFFFF;
+    --subtle: #ECEAE3;
+    --line: #DDD9CE;
+    --ink: #121316;
+    --ink-2: #3B3E46;
+    --muted: #636773;
+
+    /* Clearing Desk — Obsidian Showcase & Product Desk */
+    --obs-0: #111214;
+    --obs-1: #181A1E;
+    --obs-2: #202329;
+    --obs-line: #2B2F38;
+    --bone: #F4F3EE;
+    --bone-2: #B6BAC4;
+    --bone-muted: #8E94A2;
+
+    /* Brand / Buffer Accent — Teal-Pine */
+    --pine: #0D6B58;
+    --pine-lit: #2CC49B;
+    --pine-soft: #E3F4EE;
+
+    /* Semantic — Trigger / Watch / Example */
+    --amber: #C77B14;
+    --amber-lit: #F0A93B;
+    --amber-soft: #FDF3E1;
+
+    /* Semantic — Liquidation / Paused Feed */
+    --crimson: #C8332B;
+    --crimson-lit: #F25F57;
+    --crimson-soft: #FCEAE8;
+
+    /* Legacy token aliases mapped cleanly for /app Protection Desk */
+    --bg-base: #111214;
+    --bg-surface: #181A1E;
+    --bg-elevated: #202329;
+    --border-subtle: #2B2F38;
+    --text-primary: #F4F3EE;
+    --text-secondary: #B6BAC4;
+  }
+
+  html {
+    background-color: var(--canvas);
+    color: var(--ink);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--pine-lit);
+    outline-offset: 2px;
+  }
+
+  /* Restore clear focus visibility on /app inputs that previously used focus:outline-none */
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--pine-lit) !important;
+    outline-offset: 2px !important;
+    border-color: var(--pine-lit) !important;
+  }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle 88px architectural hairline grid for light hero */
+  .clearing-grid {
+    background-image:
+      linear-gradient(to right, rgba(18, 19, 22, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(18, 19, 22, 0.045) 1px, transparent 1px);
+    background-size: 88px 88px;
+    background-position: top center;
+  }
+
+  /* Masked headline reveal with descender protection */
+  .line-mask {
+    display: block;
+    overflow: hidden;
+    padding-bottom: 0.14em;
+    margin-bottom: -0.14em;
+  }
+
+  .line-mask-inner {
+    display: block;
+    transform: translateY(108%);
+    opacity: 0;
+    animation: cushionLineRise 780ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-play-state: paused;
+  }
+
+  [data-visible="true"] .line-mask-inner {
+    animation-play-state: running;
+  }
+
+  /* Stage group entrance */
+  .stage-item {
+    opacity: 0;
+    transform: translateY(20px);
+    animation: cushionStageRise 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-play-state: paused;
+  }
+
+  [data-visible="true"] .stage-item {
+    animation-play-state: running;
+  }
+
+  /* Ticker marquee */
+  .marquee-track {
+    display: flex;
+    width: max-content;
+    animation: cushionMarquee 38s linear infinite;
+  }
+
+  .marquee-shell:hover .marquee-track {
+    animation-play-state: paused;
+  }
+
+  /* Signature arrow-disc CTA */
+  .arrow-disc-btn {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 220ms ease,
+      border-color 220ms ease,
+      box-shadow 220ms ease;
+  }
+
+  .arrow-disc-icon {
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .arrow-disc-btn:hover .arrow-disc-icon {
+    transform: rotate(45deg);
+  }
+
+  /* /app Protection Desk token skin — keeps 100% of /app logic intact while elevating contrast & surfaces */
+  .desk-shell {
+    background-color: var(--obs-0);
+    color: var(--bone);
+  }
+
+  /* Fix the 4.03:1 contrast failure on slate-500 labels inside dark cards */
+  .desk-shell .text-slate-500 {
+    color: #9BA2B0;
+  }
+}
+
+@keyframes cushionLineRise {
+  0% {
+    transform: translateY(108%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+}
+
+@keyframes cushionStageRise {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cushionMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  .line-mask-inner,
+  .stage-item {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  .marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .arrow-disc-btn,
+  .arrow-disc-icon {
+    transition: none !important;
+  }
 }

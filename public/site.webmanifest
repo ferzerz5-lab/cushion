@@ -1,0 +1,27 @@
+{
+  "name": "Cushion \u2014 Stock-Token Loan Protection Desk",
+  "short_name": "Cushion",
+  "description": "Watches Morpho loans backed by Robinhood Chain stock tokens for stock splits, paused price feeds, and weekend price gaps. Powered by Quicknode.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111214",
+  "theme_color": "#0D6B58",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

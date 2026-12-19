@@ -1,56 +1,55 @@
 "use client";
 
+import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldCheck, Activity } from "lucide-react";
+import { Play } from "lucide-react";
+import { CushionMark, CushionWordmark } from "./BrandMark";
 
 export function Header() {
   const pathname = usePathname();
+  const isDesk = pathname === "/app";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#090C10]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-            <ShieldCheck className="h-4.5 w-4.5" />
-          </span>
+    <header className="sticky top-0 z-40 border-b border-[var(--obs-line)] bg-[#111214]/92 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+        <Link href="/" className="flex items-center gap-2.5 shrink-0">
+          <CushionMark tone="dark" className="h-6 w-6 shrink-0" />
           <div className="flex flex-col">
-            <span className="text-base font-semibold tracking-tight text-white leading-none">
-              Cushion
-            </span>
-            <span className="mt-0.5 text-[11px] font-medium text-slate-400 leading-none">
-              Robinhood Chain (4663)
+            <CushionWordmark tone="dark" className="h-[15px] w-auto" />
+            <span className="mt-0.5 font-mono text-[10px] text-[var(--bone-muted)] whitespace-nowrap leading-none">
+              Chain 4663
             </span>
           </div>
         </Link>
 
-        <nav className="flex items-center gap-1.5 sm:gap-2">
+        <nav aria-label="Protection Desk" className="flex items-center gap-1.5 sm:gap-2">
           <Link
             href="/"
-            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              pathname === "/"
-                ? "bg-slate-800 text-white"
-                : "text-slate-400 hover:bg-slate-800/60 hover:text-white"
+            className={`rounded-full px-3 py-1.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+              !isDesk
+                ? "bg-[var(--obs-2)] text-[var(--bone)]"
+                : "text-[var(--bone-2)] hover:bg-[var(--obs-2)] hover:text-[var(--bone)]"
             }`}
           >
             Overview
           </Link>
           <Link
             href="/app"
-            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              pathname === "/app"
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                : "text-slate-300 hover:bg-slate-800/60 hover:text-white"
+            className={`rounded-full px-3 py-1.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+              isDesk
+                ? "border border-[#2CC49B]/35 bg-[#2CC49B]/15 text-[var(--pine-lit)]"
+                : "text-[var(--bone-2)] hover:bg-[var(--obs-2)] hover:text-[var(--bone)]"
             }`}
           >
-            Protection Desk
+            Desk
           </Link>
           <Link
             href="/app?mode=replay"
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-800 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--obs-line)] bg-[var(--obs-1)] px-3 py-1.5 text-xs font-medium text-[var(--bone)] whitespace-nowrap transition-colors hover:border-[#F0A93B]/50 hover:bg-[var(--obs-2)]"
           >
-            <Activity className="h-3.5 w-3.5 text-amber-400" />
-            Split Replay
+            <Play className="h-3 w-3 text-[var(--amber-lit)] fill-current shrink-0" />
+            <span>Replay</span>
           </Link>
         </nav>
       </div>
