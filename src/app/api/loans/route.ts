@@ -20,11 +20,9 @@ import stockMarkets from "@/lib/morpho-stock-markets.json";
 const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const USDG_LOWER = USDG_ADDRESS.toLowerCase();
 
-// Morpho Blue virtual shares/assets used when converting borrow shares to assets.
 const VIRTUAL_SHARES = 1_000_000n;
 const VIRTUAL_ASSETS = 1n;
 const ORACLE_PRICE_SCALE = 10n ** 36n;
-const WAD = 10n ** 18n;
 
 const ORACLE_ABI = parseAbi(["function price() view returns (uint256)"]);
 const ERC20_ABI = parseAbi([
@@ -83,24 +81,38 @@ export async function GET(request: Request) {
     });
   }
 
-  if (!address || !isAddress(address)) {
+  if (!address) {
     return NextResponse.json({
-      mode: "example",
+      mode: "idle",
       address: null,
       morphoAddress: MORPHO_BLUE_ADDRESS,
-      loans: EXAMPLE_LOANS,
-      note: "Enter or connect a Robinhood Chain wallet address to inspect live Morpho positions.",
+      marketsChecked: marketIdsToCheck().length,
+      loans: [],
+      note: "Connect your wallet or paste a Robinhood Chain address to inspect real Morpho stock-token loans.",
     });
+  }
+
+  if (!isAddress(address)) {
+    return NextResponse.json(
+      {
+        mode: "error",
+        address: null,
+        morphoAddress: MORPHO_BLUE_ADDRESS,
+        loans: [],
+        note: "Enter a valid 0x Robinhood Chain wallet address.",
+      },
+      { status: 400 }
+    );
   }
 
   const rpcUrl = process.env.QN_ROBINHOOD_RPC_URL;
   if (!rpcUrl) {
     return NextResponse.json({
-      mode: "example",
+      mode: "error",
       address,
       morphoAddress: MORPHO_BLUE_ADDRESS,
-      loans: EXAMPLE_LOANS,
-      note: "QN_ROBINHOOD_RPC_URL is not configured. Showing example data.",
+      loans: [],
+      note: "Quicknode Robinhood Chain RPC is not configured on this deployment.",
     });
   }
 
@@ -112,7 +124,6 @@ export async function GET(request: Request) {
       transport: http(rpcUrl, { batch: true }),
     });
 
-    // 1. Read this wallet's position in every verified stock-token market.
     const positionResults = await client.multicall({
       multicallAddress: MULTICALL3,
       allowFailure: true,
@@ -151,7 +162,6 @@ export async function GET(request: Request) {
       });
     }
 
-    // 2. Market state and params for active markets.
     const detailResults = await client.multicall({
       multicallAddress: MULTICALL3,
       allowFailure: true,
@@ -170,6 +180,7 @@ export async function GET(request: Request) {
       loanToken: Address;
       collateralToken: Address;
       oracle: Address;
+      irm: Address;
       lltv: bigint;
     };
 
@@ -187,11 +198,11 @@ export async function GET(request: Request) {
         loanToken: p[0],
         collateralToken: p[1],
         oracle: p[2],
+        irm: p[3],
         lltv: p[4],
       });
     });
 
-    // 3. Oracle price and token metadata.
     const metaResults = await client.multicall({
       multicallAddress: MULTICALL3,
       allowFailure: true,
@@ -204,7 +215,6 @@ export async function GET(request: Request) {
       ]),
     });
 
-    // 4. Quicknode Stock Token API for symbols, paused feeds and pending splits.
     let stockByAddress = new Map<string, StockTokenItem>();
     try {
       const st = await quicknodeRpc<{ tokens: StockTokenItem[] }>("qn_getStockTokens", [{}]);
@@ -229,10 +239,9 @@ export async function GET(request: Request) {
         stock?.name ?? `Stock token ${d.collateralToken.slice(0, 8)}...${d.collateralToken.slice(-4)}`;
       const collateralDecimals = cDecRes.status === "success" ? Number(cDecRes.result) : 18;
       const loanSymbol = lSymRes.status === "success" ? String(lSymRes.result) : "Unknown";
-      const loanDecimals = lDecRes.status === "success" ? Number(lDecRes.result) : null;
+      const loanDecimals = lDecRes.status === "success" ? Number(lDecRes.result) : 6;
       const loanIsUsdg = d.loanToken.toLowerCase() === USDG_LOWER;
 
-      // Debt rounds up, matching Morpho Blue shares-to-assets conversion.
       const borrowedRaw =
         d.borrowShares > 0n
           ? (d.borrowShares * (d.totalBorrowAssets + VIRTUAL_ASSETS) +
@@ -241,9 +250,8 @@ export async function GET(request: Request) {
             (d.totalBorrowShares + VIRTUAL_SHARES)
           : 0n;
 
-      const borrowedAmount =
-        loanDecimals !== null ? Number(formatUnits(borrowedRaw, loanDecimals)) : null;
-      const borrowedUsd = loanIsUsdg && borrowedAmount !== null ? round2(borrowedAmount) : null;
+      const borrowedAmount = Number(formatUnits(borrowedRaw, loanDecimals));
+      const borrowedUsd = loanIsUsdg ? round2(borrowedAmount) : null;
 
       const price =
         priceRes.status === "success" && d.oracle !== "0x0000000000000000000000000000000000000000"
@@ -256,7 +264,7 @@ export async function GET(request: Request) {
       }
 
       const collateralUsd =
-        loanIsUsdg && collateralValueRaw !== null && loanDecimals !== null
+        loanIsUsdg && collateralValueRaw !== null
           ? round2(Number(formatUnits(collateralValueRaw, loanDecimals)))
           : null;
 
@@ -292,7 +300,7 @@ export async function GET(request: Request) {
         collateralShares: trimAmount(Number(formatUnits(d.collateral, collateralDecimals)), 4),
         collateralUsd,
         loanSymbol,
-        borrowedAmount: borrowedAmount ?? undefined,
+        borrowedAmount,
         borrowedUsd,
         ltvPct,
         lltvPct: Number(lltvPct.toFixed(1)),
@@ -303,6 +311,18 @@ export async function GET(request: Request) {
         isExample: false,
         collateralToken: d.collateralToken,
         loanToken: d.loanToken,
+        marketParams: {
+          loanToken: d.loanToken,
+          collateralToken: d.collateralToken,
+          oracle: d.oracle,
+          irm: d.irm,
+          lltv: d.lltv.toString(),
+        },
+        loanDecimals,
+        collateralDecimals,
+        borrowedRaw: borrowedRaw.toString(),
+        collateralRaw: d.collateral.toString(),
+        oraclePriceRaw: price !== null ? price.toString() : null,
       });
     });
 
@@ -322,7 +342,6 @@ export async function GET(request: Request) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Live Morpho read unavailable.";
-    // Never echo the RPC endpoint if an error message includes it.
     const safeMessage = message.replace(/https?:\/\/\S+/g, "[rpc]");
     return NextResponse.json({
       mode: "error",

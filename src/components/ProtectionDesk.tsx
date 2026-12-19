@@ -20,7 +20,7 @@ import {
   SlidersVertical,
   Wallet,
 } from "lucide-react";
-import { defineChain, encodeFunctionData, isAddress, parseUnits } from "viem";
+import { defineChain, encodeFunctionData, formatUnits, isAddress, parseAbi, parseUnits } from "viem";
 import { Header } from "./Header";
 
 declare global {
@@ -286,25 +286,67 @@ type StockTokensResponse = {
   };
 };
 
+type LoanItem = {
+  id: string;
+  marketId: string;
+  collateralSymbol: string;
+  collateralName: string;
+  collateralShares: string;
+  collateralUsd: number | null;
+  loanSymbol: string;
+  borrowedUsd: number | null;
+  borrowedAmount?: number;
+  ltvPct: number | null;
+  lltvPct: number;
+  safetyBufferPct: number | null;
+  oracleStatus: string;
+  upcomingSplit: string | null;
+  isExample?: boolean;
+  marketParams?: {
+    loanToken: string;
+    collateralToken: string;
+    oracle: string;
+    irm: string;
+    lltv: string;
+  };
+  loanDecimals?: number;
+  collateralDecimals?: number;
+  borrowedRaw?: string;
+  collateralRaw?: string;
+  oraclePriceRaw?: string | null;
+};
+
 type LoansResponse = {
   mode: string;
   note?: string;
-  loans: Array<{
-    id: string;
-    collateralSymbol: string;
-    collateralName: string;
-    collateralShares: string;
-    loanSymbol: string;
-    borrowedUsd: number | null;
-    borrowedAmount?: number;
-    ltvPct: number | null;
-    lltvPct: number;
-    safetyBufferPct: number | null;
-    oracleStatus: string;
-    upcomingSplit: string | null;
-    isExample?: boolean;
-  }>;
+  marketsChecked?: number;
+  loans: LoanItem[];
 };
+
+type SimulationResult = {
+  action: "repay" | "supplyCollateral";
+  marketId: string;
+  morphoAddress: string;
+  tokenAddress: string;
+  tokenSymbol: string;
+  tokenDecimals: number;
+  amountFormatted: string;
+  callerBalanceFormatted: string;
+  callerAllowanceFormatted: string;
+  hasSufficientBalance: boolean;
+  needsApproval: boolean;
+  ethCallStatus: "would_succeed" | "reverted";
+  ethCallReason: string | null;
+  approveCalldata: string;
+  actionCalldata: string;
+};
+
+const ERC20_APPROVE_ABI = parseAbi([
+  "function approve(address spender, uint256 amount) returns (bool)",
+]);
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const PUBLIC_BORROWER_SAMPLE = "0x74B3Bb13Ee674428795877742148C97124EE7358";
+const ORACLE_PRICE_SCALE = 10n ** 36n;
 
 type TransfersResponse = {
   mode: string;
@@ -617,17 +659,30 @@ export function ProtectionDesk() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
+  // Rule configuration
   const [watchSplit, setWatchSplit] = useState(true);
   const [watchPausedFeed, setWatchPausedFeed] = useState(true);
-  const [triggerPct, setTriggerPct] = useState(12);
+  const [triggerPct, setTriggerPct] = useState(15);
   const [restorePct, setRestorePct] = useState(28);
   const [actionMode, setActionMode] = useState<"repay" | "collateral">("repay");
-  const [operatorInput, setOperatorInput] = useState<string>(MORPHO_ADDRESS);
+  const [selectedLoanId, setSelectedLoanId] = useState<string>("");
+  const [customAmountInput, setCustomAmountInput] = useState<string>("");
+
+  // Simulation state (read-only eth_call via /api/simulate-protection)
+  const [simLoading, setSimLoading] = useState(false);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+
+  // Optional self-run operator authorization (starts empty, never defaults to MORPHO_ADDRESS)
+  const [operatorInput, setOperatorInput] = useState<string>("");
+  const [authEnable, setAuthEnable] = useState<boolean>(true);
   const [txNotice, setTxNotice] = useState<string | null>(null);
 
   const fetchDesk = useCallback(async (addr: string, exampleOnly: boolean) => {
     setLoading(true);
     setFetchError(null);
+    setSimResult(null);
+    setSimError(null);
     const modeQuery = exampleOnly ? "mode=example" : "";
     const addrQuery = addr && isAddress(addr) ? `address=${encodeURIComponent(addr)}` : "";
     const stockUrl = modeQuery ? `/api/stock-tokens?${modeQuery}` : "/api/stock-tokens";
@@ -663,6 +718,178 @@ export function ProtectionDesk() {
     fetchDesk(inspectedAddress, replayMode);
   }, [inspectedAddress, replayMode, fetchDesk]);
 
+  // Real (non-example) loans with on-chain marketParams
+  const realLoans = useMemo(
+    () => (loansData?.loans ?? []).filter((l) => !l.isExample && Boolean(l.marketParams)),
+    [loansData]
+  );
+
+  // Auto-select the lowest-buffer real loan whenever realLoans changes
+  useEffect(() => {
+    if (realLoans.length === 0) {
+      setSelectedLoanId("");
+      return;
+    }
+    if (!realLoans.some((l) => l.id === selectedLoanId)) {
+      const riskiest = [...realLoans].sort(
+        (a, b) => (a.safetyBufferPct ?? 999) - (b.safetyBufferPct ?? 999)
+      )[0];
+      setSelectedLoanId(riskiest.id);
+    }
+  }, [realLoans, selectedLoanId]);
+
+  const selectedLoan = useMemo(
+    () => realLoans.find((l) => l.id === selectedLoanId) ?? null,
+    [realLoans, selectedLoanId]
+  );
+
+  // Rule evaluation against the selected real loan
+  const ruleEvaluation = useMemo(() => {
+    if (!selectedLoan) return null;
+    const reasons: string[] = [];
+    if (selectedLoan.safetyBufferPct !== null && selectedLoan.safetyBufferPct < triggerPct) {
+      reasons.push(
+        `Safety buffer (${selectedLoan.safetyBufferPct.toFixed(1)}%) is below your ${triggerPct}% trigger`
+      );
+    }
+    if (watchSplit && selectedLoan.upcomingSplit) {
+      reasons.push(`Corporate action detected: ${selectedLoan.upcomingSplit}`);
+    }
+    if (watchPausedFeed && selectedLoan.oracleStatus === "PAUSED") {
+      reasons.push("Chainlink equity price feed is PAUSED");
+    }
+    return {
+      triggered: reasons.length > 0,
+      reasons,
+    };
+  }, [selectedLoan, triggerPct, watchSplit, watchPausedFeed]);
+
+  // Compute exact recommended repay / add-collateral amount to reach restorePct for the selected real loan
+  const computedAction = useMemo(() => {
+    if (!selectedLoan || !selectedLoan.marketParams) return null;
+    const loanDec = selectedLoan.loanDecimals ?? 6;
+    const collDec = selectedLoan.collateralDecimals ?? 18;
+    const borrowedRaw = BigInt(selectedLoan.borrowedRaw ?? "0");
+    const collateralRaw = BigInt(selectedLoan.collateralRaw ?? "0");
+    const oraclePriceRaw = selectedLoan.oraclePriceRaw ? BigInt(selectedLoan.oraclePriceRaw) : null;
+
+    const targetLtvPct = Math.max(1, selectedLoan.lltvPct - restorePct);
+    const targetLtvBps = BigInt(Math.round(targetLtvPct * 100)); // basis points (10000 = 100%)
+
+    let recommendedRaw = 0n;
+    if (oraclePriceRaw && oraclePriceRaw > 0n && borrowedRaw > 0n) {
+      const collValueRaw = (collateralRaw * oraclePriceRaw) / ORACLE_PRICE_SCALE;
+      if (actionMode === "repay") {
+        const targetDebtRaw = (collValueRaw * targetLtvBps) / 10000n;
+        if (borrowedRaw > targetDebtRaw) {
+          recommendedRaw = borrowedRaw - targetDebtRaw;
+        }
+      } else {
+        const targetCollValueRaw = (borrowedRaw * 10000n) / targetLtvBps;
+        if (targetCollValueRaw > collValueRaw) {
+          const addValueRaw = targetCollValueRaw - collValueRaw;
+          recommendedRaw = (addValueRaw * ORACLE_PRICE_SCALE + oraclePriceRaw - 1n) / oraclePriceRaw;
+        }
+      }
+    }
+
+    const activeDecimals = actionMode === "repay" ? loanDec : collDec;
+    const activeSymbol = actionMode === "repay" ? selectedLoan.loanSymbol : selectedLoan.collateralSymbol;
+    const activeToken =
+      actionMode === "repay"
+        ? selectedLoan.marketParams.loanToken
+        : selectedLoan.marketParams.collateralToken;
+
+    let amountRaw = recommendedRaw;
+    const trimmedCustom = customAmountInput.trim();
+    if (trimmedCustom) {
+      try {
+        const parsed = parseUnits(trimmedCustom, activeDecimals);
+        if (parsed > 0n) amountRaw = parsed;
+      } catch {
+        // Keep recommendedRaw if custom input is malformed
+      }
+    }
+
+    const marketParams = {
+      loanToken: selectedLoan.marketParams.loanToken as `0x${string}`,
+      collateralToken: selectedLoan.marketParams.collateralToken as `0x${string}`,
+      oracle: selectedLoan.marketParams.oracle as `0x${string}`,
+      irm: selectedLoan.marketParams.irm as `0x${string}`,
+      lltv: BigInt(selectedLoan.marketParams.lltv),
+    };
+
+    const onBehalf = (
+      inspectedAddress && isAddress(inspectedAddress)
+        ? inspectedAddress
+        : connectedWallet || ZERO_ADDRESS
+    ) as `0x${string}`;
+
+    const approveCalldata =
+      amountRaw > 0n
+        ? encodeFunctionData({
+            abi: ERC20_APPROVE_ABI,
+            functionName: "approve",
+            args: [MORPHO_ADDRESS, amountRaw],
+          })
+        : null;
+
+    const actionCalldata =
+      amountRaw > 0n && onBehalf !== ZERO_ADDRESS
+        ? actionMode === "repay"
+          ? encodeFunctionData({
+              abi: MORPHO_ABI,
+              functionName: "repay",
+              args: [marketParams, amountRaw, 0n, onBehalf, "0x"],
+            })
+          : encodeFunctionData({
+              abi: MORPHO_ABI,
+              functionName: "supplyCollateral",
+              args: [marketParams, amountRaw, onBehalf, "0x"],
+            })
+        : null;
+
+    return {
+      recommendedRaw,
+      recommendedFormatted: formatUnits(recommendedRaw, activeDecimals),
+      amountRaw,
+      amountFormatted: formatUnits(amountRaw, activeDecimals),
+      activeSymbol,
+      activeToken,
+      approveCalldata,
+      actionCalldata,
+    };
+  }, [selectedLoan, restorePct, actionMode, customAmountInput, inspectedAddress, connectedWallet]);
+
+  // Reset simulation output when inputs change
+  useEffect(() => {
+    setSimResult(null);
+    setSimError(null);
+  }, [selectedLoanId, actionMode, restorePct, customAmountInput]);
+
+  const handleInspect = (e: React.FormEvent) => {
+    e.preventDefault();
+    setWalletNotice(null);
+    const trimmed = addressInput.trim();
+    if (!trimmed) {
+      setInspectedAddress("");
+      return;
+    }
+    if (!isAddress(trimmed)) {
+      setWalletNotice("Enter a valid 0x Ethereum / Robinhood Chain address.");
+      return;
+    }
+    setReplayMode(false);
+    setInspectedAddress(trimmed);
+  };
+
+  const handleInspectPublicBorrower = () => {
+    setWalletNotice(null);
+    setReplayMode(false);
+    setAddressInput(PUBLIC_BORROWER_SAMPLE);
+    setInspectedAddress(PUBLIC_BORROWER_SAMPLE);
+  };
+
   const handleConnectWallet = async () => {
     setWalletNotice(null);
     if (!window.ethereum) {
@@ -683,6 +910,7 @@ export function ProtectionDesk() {
       setConnectedWallet(acct);
       setAddressInput(acct);
       setInspectedAddress(acct);
+      setReplayMode(false);
       try {
         await window.ethereum.request({
           method: "wallet_switchEthereumChain",
@@ -715,64 +943,76 @@ export function ProtectionDesk() {
     }
   };
 
-  const authCalldata = useMemo(() => {
-    const targetOp = isAddress(operatorInput) ? operatorInput : MORPHO_ADDRESS;
-    return encodeFunctionData({
-      abi: MORPHO_ABI,
-      functionName: "setAuthorization",
-      args: [targetOp as `0x${string}`, true],
-    });
-  }, [operatorInput]);
-
-  const actionPreviewCalldata = useMemo(() => {
-    const onBehalf = (
-      inspectedAddress && isAddress(inspectedAddress)
-        ? inspectedAddress
-        : "0x000000000000000000000000000000000000dEaD"
-    ) as `0x${string}`;
-    const marketParams = {
-      loanToken: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as `0x${string}`,
-      collateralToken: "0x0000000000000000000000000000000000000001" as `0x${string}`,
-      oracle: "0x0000000000000000000000000000000000000000" as `0x${string}`,
-      irm: "0x0000000000000000000000000000000000000000" as `0x${string}`,
-      lltv: parseUnits("0.86", 18),
-    };
-    if (actionMode === "repay") {
-      return encodeFunctionData({
-        abi: MORPHO_ABI,
-        functionName: "repay",
-        args: [marketParams, parseUnits("1000", 6), BigInt(0), onBehalf, "0x"],
+  const handleSimulateProtection = async () => {
+    if (!selectedLoan || !computedAction || computedAction.amountRaw <= 0n) return;
+    setSimLoading(true);
+    setSimError(null);
+    setSimResult(null);
+    try {
+      const res = await fetch("/api/simulate-protection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          marketId: selectedLoan.marketId,
+          borrower: inspectedAddress,
+          caller: connectedWallet || inspectedAddress,
+          action: actionMode === "repay" ? "repay" : "supplyCollateral",
+          amountRaw: computedAction.amountRaw.toString(),
+        }),
       });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setSimError(json.error || "Simulation failed.");
+      } else {
+        setSimResult(json.simulation);
+      }
+    } catch (err) {
+      setSimError(err instanceof Error ? err.message : "Simulation request failed.");
+    } finally {
+      setSimLoading(false);
     }
-    return encodeFunctionData({
-      abi: MORPHO_ABI,
-      functionName: "supplyCollateral",
-      args: [marketParams, parseUnits("10", 18), onBehalf, "0x"],
-    });
-  }, [actionMode, inspectedAddress]);
+  };
 
-  const handleSignAuthorization = async () => {
+  const handleSendTx = async (to: string, data: string, label: string) => {
     setTxNotice(null);
     if (!connectedWallet || !window.ethereum) {
-      setTxNotice(
-        "Connect a browser wallet on Robinhood Chain (4663) to sign setAuthorization."
-      );
-      return;
-    }
-    if (!isAddress(operatorInput)) {
-      setTxNotice("Enter a valid 0x operator address to authorize on Morpho Blue.");
+      setTxNotice(`Connect a browser wallet on Robinhood Chain (4663) to sign ${label}.`);
       return;
     }
     try {
       const hash = (await window.ethereum.request({
         method: "eth_sendTransaction",
-        params: [{ from: connectedWallet, to: MORPHO_ADDRESS, data: authCalldata }],
+        params: [{ from: connectedWallet, to, data }],
       })) as string;
-      setTxNotice(`Morpho setAuthorization submitted: ${hash}`);
+      setTxNotice(`${label} submitted: ${hash}`);
     } catch (err) {
       setTxNotice(err instanceof Error ? err.message : "Transaction cancelled.");
     }
   };
+
+  const operatorValidation = useMemo(() => {
+    const trimmed = operatorInput.trim();
+    if (!trimmed) return { valid: false, error: null as string | null, calldata: null as string | null };
+    if (!isAddress(trimmed)) {
+      return { valid: false, error: "Enter a valid 0x operator address.", calldata: null };
+    }
+    if (trimmed.toLowerCase() === MORPHO_ADDRESS.toLowerCase()) {
+      return {
+        valid: false,
+        error: "Do not authorize the Morpho Blue contract itself. Enter your own keeper or operator address.",
+        calldata: null,
+      };
+    }
+    if (trimmed.toLowerCase() === ZERO_ADDRESS) {
+      return { valid: false, error: "Cannot authorize the zero address.", calldata: null };
+    }
+    const calldata = encodeFunctionData({
+      abi: MORPHO_ABI,
+      functionName: "setAuthorization",
+      args: [trimmed as `0x${string}`, authEnable],
+    });
+    return { valid: true, error: null, calldata };
+  }, [operatorInput, authEnable]);
 
   return (
     <div className="desk-shell min-h-screen flex flex-col bg-[var(--obs-0)] text-[var(--bone)]">
@@ -782,35 +1022,18 @@ export function ProtectionDesk() {
         {/* Wallet Toolbar */}
         <section className="rounded-2xl border border-[var(--obs-line)] bg-[var(--obs-1)] p-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = addressInput.trim();
-                if (!trimmed) {
-                  setWalletNotice(null);
-                  setInspectedAddress("");
-                  return;
-                }
-                if (!isAddress(trimmed)) {
-                  setWalletNotice("Enter a valid 0x Ethereum / Robinhood Chain address.");
-                  return;
-                }
-                setWalletNotice(null);
-                setReplayMode(false);
-                setInspectedAddress(trimmed);
-              }}
-              className="flex flex-1 flex-col gap-2 sm:flex-row"
-            >
+            <form onSubmit={handleInspect} className="flex flex-1 flex-col gap-2 sm:flex-row">
               <input
                 type="text"
                 value={addressInput}
                 onChange={(e) => setAddressInput(e.target.value)}
                 placeholder="Paste Robinhood Chain wallet address (0x...)"
-                className="flex-1 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2.5 font-mono text-xs text-[var(--bone)] placeholder:text-[var(--bone-muted)]"
+                aria-label="Robinhood Chain wallet address"
+                className="flex-1 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2.5 font-mono text-xs sm:text-sm text-[var(--bone)] placeholder-[var(--bone-muted)] focus:border-[var(--pine-lit)] focus:outline-none"
               />
               <button
                 type="submit"
-                className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-2)] px-4 py-2.5 text-xs font-semibold text-[var(--bone)] whitespace-nowrap transition-colors hover:border-[var(--bone-muted)]"
+                className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-2)] px-4 py-2.5 text-sm font-semibold text-[var(--bone)] transition-colors hover:border-[var(--bone-muted)]"
               >
                 Inspect Wallet
               </button>
@@ -820,22 +1043,22 @@ export function ProtectionDesk() {
               <button
                 type="button"
                 onClick={handleConnectWallet}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#2CC49B]/40 bg-[#2CC49B]/15 px-3.5 py-2.5 text-xs font-semibold text-[#2CC49B] whitespace-nowrap transition-colors hover:bg-[#2CC49B]/20"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--pine-lit)]/40 bg-[var(--pine-lit)]/12 px-3.5 py-2.5 text-sm font-semibold text-[var(--pine-lit)] transition-colors hover:bg-[var(--pine-lit)]/20"
               >
-                <Wallet className="h-3.5 w-3.5" />
+                <Wallet className="h-4 w-4" />
                 <span>{connectedWallet ? shortenHex(connectedWallet) : "Connect Wallet"}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setReplayMode((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                onClick={() => setReplayMode((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors ${
                   replayMode
-                    ? "border-[#F0A93B]/45 bg-[#F0A93B]/15 text-[#F0A93B]"
+                    ? "border-[#F0A93B]/50 bg-[#F0A93B]/15 text-[#F0A93B]"
                     : "border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--bone-2)] hover:text-[var(--bone)]"
                 }`}
               >
-                <Radio className="h-3.5 w-3.5" />
+                <Radio className="h-4 w-4" />
                 <span>{replayMode ? "Simulated Replay: ON" : "Simulated Split Replay"}</span>
               </button>
 
@@ -855,7 +1078,7 @@ export function ProtectionDesk() {
           )}
         </section>
 
-        {/* Honest Fetch Error Banner */}
+        {/* Fetch Error Banner */}
         {fetchError && (
           <div
             role="alert"
@@ -866,8 +1089,8 @@ export function ProtectionDesk() {
           </div>
         )}
 
-        {/* Interactive Split-Shock Replay */}
-        <DeskReplayPanel autoStart={initialReplay} />
+        {/* Interactive Split-Shock Replay (shown when Simulated Replay is toggled on or ?mode=replay) */}
+        {replayMode && <DeskReplayPanel autoStart={initialReplay} />}
 
         {/* Loans + Oracle Watch */}
         <div className="grid gap-6 lg:grid-cols-12">
@@ -884,10 +1107,16 @@ export function ProtectionDesk() {
                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                   loansData?.mode === "live"
                     ? "border-[#2CC49B]/40 bg-[#2CC49B]/12 text-[#2CC49B]"
-                    : "border-[#F0A93B]/40 bg-[#F0A93B]/12 text-[#F0A93B]"
+                    : loansData?.mode === "example"
+                      ? "border-[#F0A93B]/40 bg-[#F0A93B]/12 text-[#F0A93B]"
+                      : "border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--bone-muted)]"
                 }`}
               >
-                {loansData?.mode === "live" ? "Live RPC" : "Example data"}
+                {loansData?.mode === "live"
+                  ? "Live RPC"
+                  : loansData?.mode === "example"
+                    ? "Example data"
+                    : "Enter wallet"}
               </span>
             </div>
 
@@ -898,9 +1127,34 @@ export function ProtectionDesk() {
             )}
 
             <div className="mt-4 space-y-3.5">
-              {loansData && loansData.loans.length === 0 ? (
+              {loansData?.mode === "idle" ? (
+                <div className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-6 text-center space-y-3">
+                  <p className="text-sm text-[var(--bone-2)]">
+                    Connect your browser wallet or paste any Robinhood Chain address above to scan{" "}
+                    {loansData.marketsChecked ?? 236} verified Morpho stock-token markets live.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleInspectPublicBorrower}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--pine-lit)]/40 bg-[var(--pine-lit)]/12 px-3.5 py-2 text-xs font-semibold text-[var(--pine-lit)] hover:bg-[var(--pine-lit)]/20 transition-colors"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      <span>Inspect live public borrower (SPY &amp; QQQ)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReplayMode(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#F0A93B]/40 bg-[#F0A93B]/10 px-3.5 py-2 text-xs font-semibold text-[#F0A93B] hover:bg-[#F0A93B]/20 transition-colors"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Open Simulated Split Replay</span>
+                    </button>
+                  </div>
+                </div>
+              ) : loansData && loansData.loans.length === 0 ? (
                 <div className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-6 text-center text-sm text-[var(--bone-2)]">
-                  No active Morpho borrow positions found for this wallet.
+                  No active Morpho stock-token borrow positions found for this wallet.
                 </div>
               ) : (
                 (loansData?.loans ?? []).map((loan) => {
@@ -916,10 +1170,21 @@ export function ProtectionDesk() {
                   const ltvWidth =
                     loan.ltvPct === null ? 0 : Math.min(100, Math.max(loan.ltvPct > 0 ? 2 : 0, loan.ltvPct));
                   const triggerLtv = Math.max(10, loan.lltvPct - triggerPct);
+                  const isSelected = !loan.isExample && loan.id === selectedLoanId;
+
                   return (
                     <div
                       key={loan.id}
-                      className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-4"
+                      onClick={() => {
+                        if (!loan.isExample && loan.marketParams) setSelectedLoanId(loan.id);
+                      }}
+                      className={`rounded-xl border bg-[var(--obs-0)] p-4 transition-colors ${
+                        !loan.isExample && loan.marketParams ? "cursor-pointer" : ""
+                      } ${
+                        isSelected
+                          ? "border-[var(--pine-lit)]/70"
+                          : "border-[var(--obs-line)] hover:border-[var(--bone-muted)]/60"
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -929,6 +1194,11 @@ export function ProtectionDesk() {
                           <span className="text-xs text-[var(--bone-2)]">{loan.collateralName}</span>
                         </div>
                         <div className="flex items-center gap-2">
+                          {isSelected && (
+                            <span className="rounded-full border border-[var(--pine-lit)]/40 bg-[var(--pine-lit)]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--pine-lit)]">
+                              Selected for protection
+                            </span>
+                          )}
                           {loan.isExample && (
                             <span className="rounded-full border border-[var(--obs-line)] bg-[var(--obs-1)] px-2 py-0.5 font-mono text-[10px] text-[var(--bone-muted)]">
                               Example data
@@ -1043,14 +1313,14 @@ export function ProtectionDesk() {
             {stockData?.oracleHealth && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-3.5">
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--bone-muted)]">
-                    <Clock className="h-3.5 w-3.5" />
+                  <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--bone-muted)]">
+                    <Clock className="h-3 w-3" />
                     <span>US Equity Session</span>
                   </div>
-                  <div className="mt-1.5 font-mono text-sm font-semibold text-[#F0A93B]">
+                  <div className="mt-1.5 font-mono text-sm font-bold text-[var(--bone)]">
                     {stockData.oracleHealth.session.name}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--bone-2)]">
+                  <div className="mt-0.5 text-[11px] text-[var(--bone-muted)]">
                     {stockData.oracleHealth.session.name === "CLOSED"
                       ? "Weekend / closed gap watch"
                       : stockData.oracleHealth.session.mintWindowOpen
@@ -1060,14 +1330,14 @@ export function ProtectionDesk() {
                 </div>
 
                 <div className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-3.5">
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--bone-muted)]">
-                    <Activity className="h-3.5 w-3.5 text-[#2CC49B]" />
+                  <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--bone-muted)]">
+                    <Activity className="h-3 w-3 text-[#2CC49B]" />
                     <span>Sequencer Health</span>
                   </div>
-                  <div className="mt-1.5 font-mono text-sm font-semibold text-[#2CC49B]">
+                  <div className="mt-1.5 font-mono text-sm font-bold text-[#2CC49B]">
                     {stockData.oracleHealth.sequencer.status}
                   </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-[var(--bone-2)]">
+                  <div className="mt-0.5 font-mono text-[11px] text-[var(--bone-muted)]">
                     Block age: {stockData.oracleHealth.sequencer.latestBlockAgeSeconds ?? 0}s
                   </div>
                 </div>
@@ -1075,19 +1345,23 @@ export function ProtectionDesk() {
             )}
 
             <div>
-              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--bone-muted)]">
+              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bone-muted)]">
                 Corporate Actions
               </h3>
               <div className="mt-2.5 space-y-2">
                 {(stockData?.actions ?? []).slice(0, 4).map((act, idx) => (
                   <div
-                    key={`${act.symbol}-${act.effectiveAt}-${idx}`}
-                    className="flex items-center justify-between rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2.5 text-xs"
+                    key={`${act.symbol}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2.5 text-xs"
                   >
                     <div>
-                      <span className="font-mono font-bold text-[var(--bone)]">{act.symbol}</span>{" "}
-                      <span className="text-[var(--bone-2)]">{act.type}</span>
-                      <div className="font-mono text-[11px] text-[var(--bone-muted)]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-[var(--bone)]">{act.symbol}</span>
+                        <span className="rounded bg-[var(--obs-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--bone-2)]">
+                          {act.type}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[var(--bone-muted)]">
                         Ratio {act.ratio}x
                       </div>
                     </div>
@@ -1106,27 +1380,27 @@ export function ProtectionDesk() {
             </div>
 
             <div>
-              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--bone-muted)]">
-                Chainlink Price Feeds
+              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bone-muted)]">
+                Chainlink Feeds
               </h3>
               <div className="mt-2.5 space-y-2">
                 {(stockData?.oracleHealth?.feeds ?? []).slice(0, 5).map((feed, idx) => (
                   <div
                     key={`${feed.symbol}-${idx}`}
-                    className="flex items-center justify-between rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2.5 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] px-3.5 py-2 text-xs"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       <span className="font-mono font-bold text-[var(--bone)]">{feed.symbol}</span>
                       <span className="font-mono tabular-nums text-[var(--bone-2)]">
                         {formatFeedAnswer(feed.answer, feed.decimals)}
                       </span>
                     </div>
                     <span
-                      className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                        feed.status === "PAUSED"
-                          ? "bg-[#F25F57]/15 text-[#F25F57]"
-                          : feed.status === "OK"
-                            ? "bg-[#2CC49B]/15 text-[#2CC49B]"
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        feed.status === "OK"
+                          ? "bg-[#2CC49B]/15 text-[#2CC49B]"
+                          : feed.status === "PAUSED" || feed.status === "STALE"
+                            ? "bg-[#F25F57]/15 text-[#F25F57]"
                             : "bg-[#F0A93B]/15 text-[#F0A93B]"
                       }`}
                     >
@@ -1139,19 +1413,19 @@ export function ProtectionDesk() {
           </section>
         </div>
 
-        {/* Auto-Protect Rules & Morpho Authorization */}
+        {/* Protection Rules, Real Morpho Transaction Builder & Optional Operator Authorization */}
         <section className="rounded-2xl border border-[var(--obs-line)] bg-[var(--obs-1)] p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--obs-line)] pb-4">
-            <div className="flex items-start gap-3">
-              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#2CC49B]/30 bg-[#2CC49B]/12 text-[#2CC49B]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--pine-lit)]">
                 <SlidersVertical className="h-4 w-4" />
               </span>
               <div>
                 <h2 className="text-base font-bold text-[var(--bone)]">
-                  Auto-Protect Rules &amp; Morpho Authorization
+                  Protection Rules &amp; Morpho Transaction Builder
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--bone-2)]">
-                  Non-custodial permission on Morpho Blue ({shortenHex(MORPHO_ADDRESS)}). Revoke anytime.
+                  Evaluates your real Morpho loan against your buffer rules, simulates on Robinhood Chain (4663), and builds real Morpho Blue transactions for wallet signing.
                 </p>
               </div>
             </div>
@@ -1162,7 +1436,7 @@ export function ProtectionDesk() {
           </div>
 
           <div className="mt-5 grid gap-5 lg:grid-cols-12">
-            {/* Left rules sliders */}
+            {/* Left: Rule Controls & Live Rule Evaluation */}
             <div className="space-y-4 lg:col-span-6">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-3.5">
@@ -1171,7 +1445,7 @@ export function ProtectionDesk() {
                       Scheduled Stock Split
                     </div>
                     <div className="text-[11px] text-[var(--bone-muted)]">
-                      Act ahead of multiplier change
+                      Flag ahead of multiplier change
                     </div>
                   </div>
                   <input
@@ -1186,7 +1460,7 @@ export function ProtectionDesk() {
                   <div>
                     <div className="text-xs font-semibold text-[var(--bone)]">Paused Price Feed</div>
                     <div className="text-[11px] text-[var(--bone-muted)]">
-                      Warn &amp; arm buffer on pause
+                      Flag when oracle pauses
                     </div>
                   </div>
                   <input
@@ -1211,12 +1485,12 @@ export function ProtectionDesk() {
                   <input
                     type="range"
                     min={6}
-                    max={25}
+                    max={30}
                     value={triggerPct}
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       setTriggerPct(next);
-                      if (restorePct < next + 4) setRestorePct(Math.min(40, next + 4));
+                      if (restorePct < next + 4) setRestorePct(Math.min(45, next + 4));
                     }}
                     className="mt-2 w-full accent-[#F0A93B]"
                   />
@@ -1232,7 +1506,7 @@ export function ProtectionDesk() {
                   <input
                     type="range"
                     min={Math.max(triggerPct + 4, 15)}
-                    max={40}
+                    max={45}
                     value={restorePct}
                     onChange={(e) => setRestorePct(Number(e.target.value))}
                     className="mt-2 w-full accent-[#2CC49B]"
@@ -1240,25 +1514,31 @@ export function ProtectionDesk() {
                 </div>
 
                 <div>
-                  <div className="text-xs text-[var(--bone-muted)] mb-2">Protection action</div>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="text-xs text-[var(--bone-2)] mb-2">Protection action</div>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setActionMode("repay")}
-                      className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                      onClick={() => {
+                        setActionMode("repay");
+                        setCustomAmountInput("");
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
                         actionMode === "repay"
-                          ? "border-[#2CC49B]/55 bg-[#2CC49B]/15 text-[#2CC49B]"
+                          ? "border-[#2CC49B]/50 bg-[#2CC49B]/15 text-[#2CC49B]"
                           : "border-[var(--obs-line)] bg-[var(--obs-1)] text-[var(--bone-2)] hover:text-[var(--bone)]"
                       }`}
                     >
-                      Repay USDG Debt
+                      Repay Debt
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActionMode("collateral")}
-                      className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                      onClick={() => {
+                        setActionMode("collateral");
+                        setCustomAmountInput("");
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
                         actionMode === "collateral"
-                          ? "border-[#2CC49B]/55 bg-[#2CC49B]/15 text-[#2CC49B]"
+                          ? "border-[#2CC49B]/50 bg-[#2CC49B]/15 text-[#2CC49B]"
                           : "border-[var(--obs-line)] bg-[var(--obs-1)] text-[var(--bone-2)] hover:text-[var(--bone)]"
                       }`}
                     >
@@ -1267,68 +1547,296 @@ export function ProtectionDesk() {
                   </div>
                 </div>
               </div>
+
+              {/* Live Rule Evaluation Box */}
+              {selectedLoan && ruleEvaluation && (
+                <div
+                  className={`rounded-xl border p-4 text-xs ${
+                    ruleEvaluation.triggered
+                      ? "border-[#F0A93B]/45 bg-[#F0A93B]/10"
+                      : "border-[#2CC49B]/35 bg-[#2CC49B]/10"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--bone)]">
+                      Live Rule Check: {selectedLoan.collateralSymbol} / {selectedLoan.loanSymbol}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        ruleEvaluation.triggered
+                          ? "bg-[#F0A93B]/20 text-[#F0A93B]"
+                          : "bg-[#2CC49B]/20 text-[#2CC49B]"
+                      }`}
+                    >
+                      {ruleEvaluation.triggered ? "RULE TRIGGERED" : "HEALTHY"}
+                    </span>
+                  </div>
+                  {ruleEvaluation.triggered ? (
+                    <ul className="mt-2 space-y-1 text-[var(--bone-2)]">
+                      {ruleEvaluation.reasons.map((r) => (
+                        <li key={r}>• {r}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1.5 text-[var(--bone-2)]">
+                      Current safety buffer ({selectedLoan.safetyBufferPct?.toFixed(1) ?? "N/A"}%) is above your {triggerPct}% trigger.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Right viem Morpho Blue Transaction Builder */}
+            {/* Right: Real Morpho Blue Transaction Builder (viem) */}
             <div className="rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-4 sm:p-5 lg:col-span-6 flex flex-col justify-between space-y-4">
-              <div className="space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-[var(--bone)]">
-                    Morpho Blue Transaction Builder (viem)
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--bone-muted)]">Chain 4663</span>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="operator-address"
-                    className="block font-mono text-[11px] text-[var(--bone-muted)] mb-1"
+              {!selectedLoan || !computedAction ? (
+                <div className="flex flex-1 flex-col items-center justify-center py-8 text-center space-y-3">
+                  <p className="text-sm font-semibold text-[var(--bone)]">
+                    No live Morpho loan selected
+                  </p>
+                  <p className="max-w-sm text-xs text-[var(--bone-2)]">
+                    Inspect a Robinhood Chain wallet with an active Morpho stock-token loan to build real, verified Morpho Blue repay() or supplyCollateral() calldata and run an on-chain eth_call simulation.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleInspectPublicBorrower}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--pine-lit)]/40 bg-[var(--pine-lit)]/12 px-3.5 py-2 text-xs font-semibold text-[var(--pine-lit)] hover:bg-[var(--pine-lit)]/20 transition-colors"
                   >
-                    Authorized guard / operator address
-                  </label>
-                  <input
-                    id="operator-address"
-                    type="text"
-                    value={operatorInput}
-                    onChange={(e) => setOperatorInput(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] px-3 py-2 font-mono text-xs text-[var(--bone)]"
-                  />
+                    <Activity className="h-3.5 w-3.5" />
+                    <span>Load live public borrower</span>
+                  </button>
                 </div>
+              ) : (
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-[var(--bone)]">
+                      Real Morpho Blue Builder ({selectedLoan.collateralSymbol}/{selectedLoan.loanSymbol})
+                    </span>
+                    <span className="font-mono text-[11px] text-[#2CC49B]">
+                      Verified Market {selectedLoan.marketId.slice(0, 10)}...
+                    </span>
+                  </div>
 
-                <div>
-                  <div className="font-mono text-[11px] text-[var(--bone-muted)] mb-1">
-                    Prepared setAuthorization(address, true) calldata
+                  {/* Amount to repay / add */}
+                  <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--bone-muted)]">
+                        Needed to reach {restorePct}% buffer:
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--bone)] tabular-nums">
+                        {Number(computedAction.recommendedFormatted).toLocaleString(undefined, {
+                          maximumFractionDigits: 4,
+                        })}{" "}
+                        {computedAction.activeSymbol}
+                      </span>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="custom-amount"
+                        className="block font-mono text-[10px] text-[var(--bone-muted)] mb-1"
+                      >
+                        Override {actionMode === "repay" ? "repay" : "collateral"} amount ({computedAction.activeSymbol})
+                      </label>
+                      <input
+                        id="custom-amount"
+                        type="text"
+                        value={customAmountInput}
+                        onChange={(e) => setCustomAmountInput(e.target.value)}
+                        placeholder={
+                          computedAction.recommendedRaw > 0n
+                            ? Number(computedAction.recommendedFormatted).toFixed(4)
+                            : actionMode === "repay"
+                              ? "e.g. 100"
+                              : "e.g. 1"
+                        }
+                        className="w-full rounded-lg border border-[var(--obs-line)] bg-[var(--obs-0)] px-3 py-1.5 font-mono text-xs text-[var(--bone)] placeholder-[var(--bone-muted)] focus:border-[var(--pine-lit)] focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  <div className="break-all rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2.5 font-mono text-[11px] text-[#2CC49B]">
-                    {authCalldata}
+
+                  {/* Real Market Params Summary */}
+                  <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2.5 font-mono text-[10px] text-[var(--bone-2)] space-y-1">
+                    <div>Loan token: {selectedLoan.marketParams?.loanToken}</div>
+                    <div>Collateral: {selectedLoan.marketParams?.collateralToken}</div>
+                    <div>Oracle: {selectedLoan.marketParams?.oracle}</div>
+                    <div>IRM: {selectedLoan.marketParams?.irm}</div>
                   </div>
+
+                  {/* Prepared real calldata */}
+                  <div>
+                    <div className="font-mono text-[11px] text-[var(--bone-muted)] mb-1">
+                      Prepared Morpho Blue {actionMode === "repay" ? "repay()" : "supplyCollateral()"} calldata
+                    </div>
+                    <div className="max-h-20 overflow-y-auto break-all rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2.5 font-mono text-[10px] text-[#2CC49B]">
+                      {computedAction.actionCalldata || "Enter a positive amount above to build calldata."}
+                    </div>
+                  </div>
+
+                  {/* Simulation & Direct Signing Actions */}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={simLoading || computedAction.amountRaw <= 0n}
+                      onClick={handleSimulateProtection}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-2)] px-3 py-2.5 text-xs font-semibold text-[var(--bone)] hover:border-[var(--bone-muted)] disabled:opacity-50 transition-colors"
+                    >
+                      <Activity className="h-3.5 w-3.5 text-[#2CC49B]" />
+                      <span>{simLoading ? "Simulating..." : "Simulate (eth_call)"}</span>
+                    </button>
+
+                    {computedAction.approveCalldata && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendTx(
+                            computedAction.activeToken,
+                            computedAction.approveCalldata!,
+                            `ERC-20 approve(${computedAction.activeSymbol})`
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F0A93B]/40 bg-[#F0A93B]/12 px-3 py-2.5 text-xs font-semibold text-[#F0A93B] hover:bg-[#F0A93B]/20 transition-colors"
+                      >
+                        <span>1. Approve {computedAction.activeSymbol}</span>
+                      </button>
+                    )}
+
+                    {computedAction.actionCalldata && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendTx(
+                            MORPHO_ADDRESS,
+                            computedAction.actionCalldata!,
+                            actionMode === "repay" ? "Morpho repay()" : "Morpho supplyCollateral()"
+                          )
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--pine-lit)] px-3 py-2.5 text-xs font-semibold text-[var(--obs-0)] hover:bg-[#3ad8ac] transition-colors"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>2. Sign {actionMode === "repay" ? "Repay" : "Supply"}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Live eth_call simulation result */}
+                  {simError && (
+                    <div className="rounded-lg border border-[#F25F57]/40 bg-[#F25F57]/12 p-2.5 font-mono text-[11px] text-[#F25F57]">
+                      {simError}
+                    </div>
+                  )}
+                  {simResult && (
+                    <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-3 font-mono text-[11px] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--bone-muted)]">eth_call simulation:</span>
+                        <span
+                          className={
+                            simResult.ethCallStatus === "would_succeed"
+                              ? "text-[#2CC49B] font-semibold"
+                              : "text-[#F0A93B] font-semibold"
+                          }
+                        >
+                          {simResult.ethCallStatus === "would_succeed"
+                            ? "WOULD SUCCEED"
+                            : "REVERTED (CHECK BALANCE / APPROVAL)"}
+                        </span>
+                      </div>
+                      <div className="text-[var(--bone-2)]">
+                        Wallet {simResult.tokenSymbol} balance:{" "}
+                        {Number(simResult.callerBalanceFormatted).toLocaleString(undefined, {
+                          maximumFractionDigits: 4,
+                        })}{" "}
+                        ({simResult.hasSufficientBalance ? "sufficient" : "insufficient"})
+                      </div>
+                      <div className="text-[var(--bone-2)]">
+                        Morpho allowance:{" "}
+                        {Number(simResult.callerAllowanceFormatted).toLocaleString(undefined, {
+                          maximumFractionDigits: 4,
+                        })}{" "}
+                        ({simResult.needsApproval ? "needs ERC-20 approve first" : "approved"})
+                      </div>
+                      {simResult.ethCallReason && (
+                        <div className="text-[#F0A93B] break-all pt-1">
+                          Revert reason: {simResult.ethCallReason}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <div>
-                  <div className="font-mono text-[11px] text-[var(--bone-muted)] mb-1">
-                    Prepared {actionMode === "repay" ? "repay()" : "supplyCollateral()"} preview
-                    calldata (placeholder market params)
-                  </div>
-                  <div className="max-h-20 overflow-y-auto break-all rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2.5 font-mono text-[10px] text-[var(--bone-2)]">
-                    {actionPreviewCalldata}
-                  </div>
-                </div>
-              </div>
+              {txNotice && (
+                <p className="font-mono text-xs text-[#F0A93B] break-all">{txNotice}</p>
+              )}
+            </div>
+          </div>
 
+          {/* Optional Self-Run Operator Authorization */}
+          <div className="mt-5 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--bone)]">
+                  Optional: Morpho Blue Operator Authorization (setAuthorization)
+                </h3>
+                <p className="mt-1 text-xs text-[var(--bone-2)]">
+                  Cushion does not run a hosted funded keeper. If you run your own keeper or operator wallet, enter its address below to grant or revoke Morpho Blue permission.
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={handleSignAuthorization}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--pine-lit)] px-4 py-3 text-sm font-semibold text-[var(--obs-0)] transition-colors hover:bg-[#3ad8ac]"
+                  onClick={() => setAuthEnable(true)}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    authEnable ? "bg-[#2CC49B]/20 text-[#2CC49B]" : "text-[var(--bone-muted)]"
+                  }`}
                 >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>Sign Morpho Authorization in Wallet</span>
+                  Authorize
                 </button>
-                {txNotice && (
-                  <p className="mt-2.5 font-mono text-xs text-[#F0A93B] break-all">{txNotice}</p>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setAuthEnable(false)}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                    !authEnable ? "bg-[#F25F57]/20 text-[#F25F57]" : "text-[var(--bone-muted)]"
+                  }`}
+                >
+                  Revoke
+                </button>
               </div>
             </div>
+
+            <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
+              <input
+                id="operator-address"
+                type="text"
+                value={operatorInput}
+                onChange={(e) => setOperatorInput(e.target.value)}
+                placeholder="Enter your own keeper or operator 0x address..."
+                className="flex-1 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] px-3 py-2 font-mono text-xs text-[var(--bone)] placeholder-[var(--bone-muted)] focus:border-[var(--pine-lit)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!operatorValidation.valid || !operatorValidation.calldata}
+                onClick={() =>
+                  operatorValidation.calldata &&
+                  handleSendTx(
+                    MORPHO_ADDRESS,
+                    operatorValidation.calldata,
+                    `Morpho setAuthorization(${authEnable ? "true" : "false"})`
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--pine-lit)]/40 bg-[var(--pine-lit)]/12 px-4 py-2 text-xs font-semibold text-[var(--pine-lit)] hover:bg-[var(--pine-lit)]/20 disabled:opacity-40 transition-colors"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>{authEnable ? "Sign Authorize Tx" : "Sign Revoke Tx"}</span>
+              </button>
+            </div>
+
+            {operatorValidation.error && (
+              <p className="mt-2 font-mono text-[11px] text-[#F25F57]">{operatorValidation.error}</p>
+            )}
+            {operatorValidation.calldata && (
+              <div className="mt-2 break-all rounded-lg border border-[var(--obs-line)] bg-[var(--obs-1)] p-2 font-mono text-[10px] text-[#2CC49B]">
+                setAuthorization({operatorInput.trim()}, {String(authEnable)}): {operatorValidation.calldata}
+              </div>
+            )}
           </div>
         </section>
 
@@ -1345,76 +1853,92 @@ export function ProtectionDesk() {
               className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                 transfersData?.mode === "live"
                   ? "border-[#2CC49B]/40 bg-[#2CC49B]/12 text-[#2CC49B]"
-                  : "border-[#F0A93B]/40 bg-[#F0A93B]/12 text-[#F0A93B]"
+                  : transfersData?.mode === "example"
+                    ? "border-[#F0A93B]/40 bg-[#F0A93B]/12 text-[#F0A93B]"
+                    : "border-[var(--obs-line)] bg-[var(--obs-0)] text-[var(--bone-muted)]"
               }`}
             >
-              {transfersData?.mode === "live" ? "Live RPC" : "Example data"}
+              {transfersData?.mode === "live"
+                ? "Live RPC"
+                : transfersData?.mode === "example"
+                  ? "Example data"
+                  : "Enter wallet"}
             </span>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[540px] text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--obs-line)] font-mono text-[11px] uppercase tracking-wider text-[var(--bone-muted)]">
-                  <th className="pb-2.5 font-medium">Direction</th>
-                  <th className="pb-2.5 font-medium">Asset</th>
-                  <th className="pb-2.5 font-medium">Amount</th>
-                  <th className="pb-2.5 font-medium">Counterparty</th>
-                  <th className="pb-2.5 font-medium">Block</th>
-                  <th className="pb-2.5 font-medium text-right">Tx</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--obs-line)]/70">
-                {(transfersData?.transfers ?? []).map((tx) => {
-                  const isIn = tx.direction === "in";
-                  const counterparty = isIn ? tx.from : tx.to;
-                  return (
-                    <tr key={tx.transferId} className="hover:bg-[var(--obs-2)]/40">
-                      <td className="py-3">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                            isIn
-                              ? "bg-[#2CC49B]/15 text-[#2CC49B]"
-                              : "bg-[var(--obs-2)] text-[var(--bone-2)]"
-                          }`}
-                        >
-                          {isIn ? (
-                            <ArrowDownLeft className="h-3 w-3" />
-                          ) : (
-                            <ArrowUpRight className="h-3 w-3" />
-                          )}
-                          {isIn ? "In" : "Out"}
-                        </span>
-                      </td>
-                      <td className="py-3 font-mono font-semibold text-[var(--bone)]">
-                        {tx.asset.symbol || shortenHex(tx.asset.address || "ETH")}
-                      </td>
-                      <td className="py-3 font-mono tabular-nums text-[var(--bone)]">
-                        {tx.amount.value ?? tx.amount.raw}
-                      </td>
-                      <td className="py-3 font-mono text-[var(--bone-2)]">
-                        {shortenHex(counterparty)}
-                      </td>
-                      <td className="py-3 font-mono tabular-nums text-[var(--bone-muted)]">
-                        {tx.block.height}
-                      </td>
-                      <td className="py-3 text-right">
-                        <a
-                          href={`${EXPLORER_URL}/tx/${tx.tx.hash}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-[var(--bone-2)] hover:text-[#2CC49B]"
-                        >
-                          <span>{shortenHex(tx.tx.hash)}</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {transfersData?.mode === "idle" ? (
+            <div className="mt-4 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-6 text-center text-xs text-[var(--bone-2)]">
+              Connect or paste a Robinhood Chain wallet address above to view live transfers from Quicknode Explorer API.
+            </div>
+          ) : (transfersData?.transfers ?? []).length === 0 ? (
+            <div className="mt-4 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-0)] p-6 text-center text-xs text-[var(--bone-2)]">
+              No recent transfers returned for this wallet.
+            </div>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[540px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--obs-line)] font-mono text-[11px] uppercase tracking-wider text-[var(--bone-muted)]">
+                    <th className="pb-2.5 font-medium">Direction</th>
+                    <th className="pb-2.5 font-medium">Asset</th>
+                    <th className="pb-2.5 font-medium">Amount</th>
+                    <th className="pb-2.5 font-medium">Counterparty</th>
+                    <th className="pb-2.5 font-medium">Block</th>
+                    <th className="pb-2.5 font-medium text-right">Tx</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--obs-line)]/70">
+                  {(transfersData?.transfers ?? []).map((tx) => {
+                    const isIn = tx.direction === "in";
+                    const counterparty = isIn ? tx.from : tx.to;
+                    return (
+                      <tr key={tx.transferId} className="hover:bg-[var(--obs-2)]/40">
+                        <td className="py-3">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                              isIn
+                                ? "bg-[#2CC49B]/15 text-[#2CC49B]"
+                                : "bg-[var(--obs-2)] text-[var(--bone-2)]"
+                            }`}
+                          >
+                            {isIn ? (
+                              <ArrowDownLeft className="h-3 w-3" />
+                            ) : (
+                              <ArrowUpRight className="h-3 w-3" />
+                            )}
+                            {isIn ? "In" : "Out"}
+                          </span>
+                        </td>
+                        <td className="py-3 font-mono font-semibold text-[var(--bone)]">
+                          {tx.asset.symbol || shortenHex(tx.asset.address || "ETH")}
+                        </td>
+                        <td className="py-3 font-mono tabular-nums text-[var(--bone)]">
+                          {tx.amount.value ?? tx.amount.raw}
+                        </td>
+                        <td className="py-3 font-mono text-[var(--bone-2)]">
+                          {shortenHex(counterparty)}
+                        </td>
+                        <td className="py-3 font-mono tabular-nums text-[var(--bone-muted)]">
+                          {tx.block.height}
+                        </td>
+                        <td className="py-3 text-right">
+                          <a
+                            href={`${EXPLORER_URL}/tx/${tx.tx.hash}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-[var(--bone-2)] hover:text-[#2CC49B]"
+                          >
+                            <span>{shortenHex(tx.tx.hash)}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </main>
 

@@ -11,16 +11,42 @@ export async function GET(request: Request) {
   const address = searchParams.get("address")?.trim() || "";
   const forceExample = searchParams.get("mode") === "example";
 
-  if (forceExample || !process.env.QN_ROBINHOOD_RPC_URL || !address || !isAddress(address)) {
+  if (forceExample) {
     return NextResponse.json({
       mode: "example",
       address: isAddress(address) ? address : null,
       transfers: EXAMPLE_TRANSFERS,
-      note: forceExample
-        ? "Simulated replay mode active."
-        : !process.env.QN_ROBINHOOD_RPC_URL
-          ? "QN_ROBINHOOD_RPC_URL is not configured. Showing example transfer history."
-          : "Enter a valid Robinhood Chain address to query Quicknode Explorer API (qn_getAssetTransfers).",
+      note: "Showing example transfer history for Simulated Replay.",
+    });
+  }
+
+  if (!address) {
+    return NextResponse.json({
+      mode: "idle",
+      address: null,
+      transfers: [],
+      note: "Connect your wallet or paste a Robinhood Chain address to load live transfer history from Quicknode Explorer API.",
+    });
+  }
+
+  if (!isAddress(address)) {
+    return NextResponse.json(
+      {
+        mode: "error",
+        address: null,
+        transfers: [],
+        note: "Enter a valid 0x Robinhood Chain address.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (!process.env.QN_ROBINHOOD_RPC_URL) {
+    return NextResponse.json({
+      mode: "error",
+      address,
+      transfers: [],
+      note: "Quicknode Robinhood Chain RPC is not configured on this deployment.",
     });
   }
 
@@ -44,14 +70,13 @@ export async function GET(request: Request) {
       cursor: result.page?.cursor ?? null,
     });
   } catch (err) {
+    const message = err instanceof Error ? err.message : "Quicknode Explorer API unavailable.";
+    const safeMessage = message.replace(/https?:\/\/\S+/g, "[rpc]");
     return NextResponse.json({
-      mode: "example",
+      mode: "error",
       address,
-      transfers: EXAMPLE_TRANSFERS,
-      note:
-        err instanceof Error
-          ? `Quicknode Explorer API fallback: ${err.message}`
-          : "Quicknode Explorer API unavailable.",
+      transfers: [],
+      note: `Quicknode Explorer API error: ${safeMessage.slice(0, 200)}`,
     });
   }
 }

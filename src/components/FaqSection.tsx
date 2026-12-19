@@ -6,20 +6,20 @@ import { Stage, MaskedHeadline } from "./MotionPrimitives";
 
 const FAQ_ITEMS = [
   {
-    q: "What triggers auto-protect and what are the default thresholds?",
-    a: "By default, Cushion arms a rule when your loan's safety buffer (LLTV minus current LTV) drops below 12%, and targets restoring the safety buffer back to 28%. You can adjust the trigger between 6% and 25%, set the restore target up to 40%, and choose between Repay USDG Debt or Add Backup Collateral.",
+    q: "How do the protection rules and transaction builder work?",
+    a: "You set a safety buffer trigger (default 12% between current LTV and LLTV), a restore target (default 28%), and whether to Repay Debt or Add Backup Collateral. Cushion checks your live Morpho stock-token loan, computes the exact token amount needed to hit your target buffer, simulates the transaction with eth_call on Robinhood Chain, and prepares real Morpho Blue calldata for you to sign directly from your wallet.",
   },
   {
     q: "How does Morpho Blue setAuthorization keep my tokens non-custodial?",
-    a: "Uses native Morpho Blue setAuthorization. Your stock tokens stay in Morpho, never in a Cushion wallet. Protection actions only add backup collateral or repay USDG debt. Cushion never borrows more or withdraws your funds. Turn off permission in one on-chain call to Morpho Blue (0x9D53d5...).",
+    a: "Your stock tokens stay in Morpho Blue (0x9D53d5...), never in a Cushion wallet. You can sign repay() or supplyCollateral() directly yourself with no extra permission. If you run your own keeper or operator wallet, you can optionally grant or revoke its Morpho Blue setAuthorization permission in one on-chain transaction.",
   },
   {
     q: "Why are stock splits and weekend market closes risky for stock-token loans?",
-    a: "During a scheduled corporate action such as a 4-for-1 NVDA split, Chainlink equity price feeds can enter a PAUSED state while multipliers update. When US equity markets reopen after a split or weekend close, a sudden price gap can compress a loan's safety buffer toward the 86.0% LLTV before a borrower reacts manually.",
+    a: "During a scheduled corporate action such as a stock split, Chainlink equity price feeds can enter a PAUSED state while multipliers update. When US equity markets reopen after a split or weekend close, a sudden price gap can compress a loan's safety buffer toward its LLTV before a borrower notices.",
   },
   {
     q: "What is live today vs. simulated in the Protection Desk?",
-    a: "The Protection Desk reads live Robinhood Chain data through Quicknode: stock tokens, corporate actions, oracle health, Morpho stock-token loans for the wallet you inspect, and that wallet's transfer history. The stock split replay is a walkthrough and stays labeled Simulated replay and Example data.",
+    a: "The Protection Desk reads live Robinhood Chain data through Quicknode: 215 stock tokens, corporate actions, oracle health, live Morpho stock-token loans across 236 verified markets for any wallet you inspect, real transaction simulation, and wallet transfer history. The stock split replay is a walkthrough and stays labeled Simulated replay and Example data.",
   },
 ];
 
@@ -30,7 +30,6 @@ export function FaqSection() {
     <section id="faq" className="scroll-mt-20 bg-[var(--canvas)] text-[var(--ink)] py-20 sm:py-28">
       <div className="mx-auto max-w-6xl px-5 sm:px-6">
         <div className="grid gap-12 lg:grid-cols-12 lg:items-start">
-          {/* Sticky left intro */}
           <div className="lg:col-span-5 lg:sticky lg:top-28">
             <Stage>
               <p className="stage-item font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[var(--pine)]">
@@ -48,7 +47,6 @@ export function FaqSection() {
             </Stage>
           </div>
 
-          {/* Right one-open-at-a-time accordion */}
           <Stage className="lg:col-span-7 divide-y divide-[var(--line)] border-y border-[var(--line)]">
             {FAQ_ITEMS.map((item, idx) => {
               const isOpen = openIdx === idx;

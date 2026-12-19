@@ -122,6 +122,18 @@ export interface MorphoLoanPosition {
   oracleStatus: string;
   upcomingSplit: string | null;
   isExample: boolean;
+  marketParams?: {
+    loanToken: string;
+    collateralToken: string;
+    oracle: string;
+    irm: string;
+    lltv: string;
+  };
+  loanDecimals?: number;
+  collateralDecimals?: number;
+  borrowedRaw?: string;
+  collateralRaw?: string;
+  oraclePriceRaw?: string | null;
 }
 
 export async function quicknodeRpc<T>(
